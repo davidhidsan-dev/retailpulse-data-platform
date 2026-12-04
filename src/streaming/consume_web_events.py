@@ -5,14 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from src.streaming.config import get_kafka_settings
+from src.streaming.produce_web_events import ensure_topic
 from src.streaming.web_events import DEFAULT_EVENT_COUNT
 from src.utils.paths import DEFAULT_DATA_ROOT
 
@@ -32,7 +34,7 @@ class ConsumedKafkaMessage:
     offset: int
     timestamp_ms: int
     key: bytes | None
-    value: bytes
+    value: bytes | None
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ class ConsumptionSummary:
     """Summary of a finite consumer execution."""
 
     message_count: int
+    raw_count: int
+    dlq_count: int
     topic: str
     consumer_id: str
     partitions: dict[int, int]
@@ -70,6 +74,8 @@ def _parse_event_date(payload: dict[str, object]) -> date:
 
 def build_raw_envelope(message: ConsumedKafkaMessage) -> dict[str, object]:
     """Keep the original event payload separate from Kafka metadata."""
+    if message.value is None:
+        raise ValueError("Kafka event value is null")
     payload = json.loads(message.value.decode("utf-8"))
     key = message.key.decode("utf-8") if message.key is not None else None
     return {
@@ -105,37 +111,83 @@ def write_raw_messages(
     *,
     data_root: Path | str = DEFAULT_DATA_ROOT,
     run_id: str | None = None,
+    on_invalid: Callable[[ConsumedKafkaMessage, str], None] | None = None,
 ) -> tuple[Path, ...]:
     """Write JSONL envelopes grouped by the event's UTC date."""
     resolved_run_id = run_id or str(uuid4())
-    envelopes_by_date: dict[date, list[dict[str, object]]] = defaultdict(list)
+    lines_by_date: dict[date, list[bytes]] = defaultdict(list)
 
     for message in messages:
-        envelope = build_raw_envelope(message)
-        payload = envelope["payload"]
-        if not isinstance(payload, dict):
-            raise ValueError("Kafka event payload must be a JSON object")
-        envelopes_by_date[_parse_event_date(payload)].append(envelope)
+        try:
+            envelope = build_raw_envelope(message)
+            payload = envelope["payload"]
+            if not isinstance(payload, dict):
+                raise ValueError("Kafka event payload must be a JSON object")
+            event_date = _parse_event_date(payload)
+            line = json.dumps(
+                envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode("utf-8")
+        except (ValueError, RecursionError, OverflowError) as error:
+            # Only record conversion errors are eligible. No filesystem or Kafka I/O here.
+            if on_invalid is None:
+                raise
+            on_invalid(message, str(error))
+        else:
+            lines_by_date[event_date].append(line)
 
     output_paths: list[Path] = []
-    for event_date in sorted(envelopes_by_date):
+    for event_date in sorted(lines_by_date):
         output_path = build_raw_event_path(
             event_date, resolved_run_id, data_root
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with output_path.open("x", encoding="utf-8", newline="\n") as output:
-            for envelope in envelopes_by_date[event_date]:
-                output.write(
-                    json.dumps(
-                        envelope,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    )
-                    + "\n"
-                )
+        with output_path.open("xb") as output:
+            for line in lines_by_date[event_date]:
+                output.write(line + b"\n")
+            output.flush()
+            os.fsync(output.fileno())
         output_paths.append(output_path)
 
     return tuple(output_paths)
+
+
+def _publish_dead_letters(
+    failures: list[tuple[ConsumedKafkaMessage, str]],
+    *,
+    bootstrap_servers: str,
+    topic: str,
+    partition_count: int,
+    replication_factor: int,
+) -> None:
+    from kafka import KafkaProducer
+    from kafka.serializer import Serializer
+
+    class OriginalValue(Serializer):
+        # send() rejects two None arguments *before* serialization. Passing the
+        # record lets us preserve even a null key AND null value on the wire.
+        def serialize(self, topic, headers, record):
+            return record.value
+
+    ensure_topic(
+        bootstrap_servers=bootstrap_servers, topic=topic,
+        partition_count=partition_count, replication_factor=replication_factor,
+        delete_only=True,
+    )
+    producer = KafkaProducer(
+        bootstrap_servers=bootstrap_servers, acks="all", value_serializer=OriginalValue()
+    )
+    try:
+        for record, reason in failures:
+            headers = [
+                ("source_topic", record.topic.encode()),
+                ("source_partition", str(record.partition).encode()),
+                ("source_offset", str(record.offset).encode()),
+                ("source_timestamp_ms", str(record.timestamp_ms).encode()),
+                ("error_reason", reason[:256].encode("utf-8", errors="backslashreplace")),
+            ]
+            producer.send(topic, key=record.key, value=record, headers=headers).get(timeout=10)
+    finally:
+        producer.close(timeout=10)
 
 
 def consume_web_events(
@@ -148,9 +200,12 @@ def consume_web_events(
     group_id: str = CONSUMER_GROUP_ID,
     consumer_id: str = DEFAULT_CONSUMER_ID,
     require_exact_count: bool = True,
+    partition_count: int = 3,
+    replication_factor: int = 3,
 ) -> ConsumptionSummary:
     """Consume a finite batch, persist it, then commit offsets."""
     from kafka import KafkaConsumer
+    from kafka.structs import OffsetAndMetadata, TopicPartition
 
     consumer = KafkaConsumer(
         topic,
@@ -183,14 +238,32 @@ def consume_web_events(
                 f"before the {timeout_seconds}s timeout."
             )
 
-        output_paths = write_raw_messages(messages, data_root=data_root)
-        consumer.commit()
+        failures: list[tuple[ConsumedKafkaMessage, str]] = []
+        output_paths = write_raw_messages(
+            messages, data_root=data_root,
+            on_invalid=lambda record, reason: failures.append((record, reason)),
+        )
+        if failures:
+            _publish_dead_letters(
+                failures, bootstrap_servers=bootstrap_servers, topic=f"{topic}.dlq",
+                partition_count=partition_count, replication_factor=replication_factor,
+            )
+        if messages:
+            # Kafka delivers records in order within a partition. Commit only
+            # records handled in this finite batch, not any prefetched records.
+            offsets = {
+                TopicPartition(m.topic, m.partition): OffsetAndMetadata(m.offset + 1)
+                for m in messages
+            }
+            consumer.commit(offsets=offsets)
     finally:
         consumer.close()
 
     partition_counts = Counter(message.partition for message in messages)
     return ConsumptionSummary(
         message_count=len(messages),
+        raw_count=len(messages) - len(failures),
+        dlq_count=len(failures),
         topic=topic,
         consumer_id=consumer_id,
         partitions=dict(sorted(partition_counts.items())),
@@ -241,16 +314,20 @@ def main(argv: Sequence[str] | None = None) -> None:
         args.count,
         bootstrap_servers=settings.bootstrap_servers,
         topic=settings.topic,
+        partition_count=settings.topic_partitions,
+        replication_factor=settings.topic_replication_factor,
         timeout_seconds=args.timeout_seconds,
         group_id=args.group_id,
         consumer_id=args.consumer_id,
         require_exact_count=not args.allow_partial,
     )
     LOGGER.info(
-        "Consumer %s read %s events from %s; partitions=%s; raw files=%s",
+        "Consumer %s read %s events from %s; raw=%s; dlq=%s; partitions=%s; raw files=%s",
         summary.consumer_id,
         summary.message_count,
         summary.topic,
+        summary.raw_count,
+        summary.dlq_count,
         summary.partitions,
         ", ".join(str(path) for path in summary.output_paths),
     )

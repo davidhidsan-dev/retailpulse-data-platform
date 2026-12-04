@@ -230,6 +230,20 @@ def test_json_round_trip_and_message_key_use_session_id() -> None:
     assert event_message_key(event) == event.session_id.encode("utf-8")
 
 
+def test_existing_dlq_with_compaction_is_not_used():
+    topic = "test-events.dlq"
+    admin = MagicMock()
+    admin.list_topics.return_value = {topic}
+    admin.describe_configs.return_value = {
+        "topic": {topic: {"cleanup.policy": {"value": "compact,delete"}}}
+    }
+    with patch("kafka.KafkaAdminClient", return_value=admin):
+        with pytest.raises(RuntimeError, match="cleanup.policy=delete"):
+            ensure_topic(bootstrap_servers="unused", topic=topic,
+                         partition_count=3, replication_factor=3, delete_only=True)
+    admin.close.assert_called_once()
+
+
 def test_raw_jsonl_preserves_payload_and_kafka_metadata(tmp_path: Path) -> None:
     event = _generate_events(1, seed=9)[0]
     message = ConsumedKafkaMessage(
@@ -311,6 +325,72 @@ def test_consumer_group_mode_accepts_a_partial_partition_share(
     assert summary.partitions == {2: 1}
     consumer.commit.assert_called_once()
     consumer.close.assert_called_once()
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    (None, None), (b"k", b""), (None, b"\xff"), (b"k", b"{bad}"),
+    (None, b"[]"), (None, b"null"), (None, b"{}"),
+    (None, b'{"occurred_at":17}'), (None, b'{"occurred_at":"bad-date"}'),
+    (None, b'{"occurred_at":"2026-01-01T10:00:00"}'),
+    (b"\xff", b'{"occurred_at":"2026-01-01T10:00:00Z"}'),
+])
+def test_unpartitionable_record_is_routed_without_creating_raw(tmp_path, key, value):
+    message = ConsumedKafkaMessage("source", 1, 21, 1000, key, value)
+    failures = []
+    paths = write_raw_messages(
+        [message], data_root=tmp_path,
+        on_invalid=lambda record, reason: failures.append((record, reason)),
+    )
+    assert paths == ()
+    [(original, reason)] = failures
+    assert original is message and reason
+    assert not list(tmp_path.rglob("*.jsonl"))
+
+
+@pytest.mark.parametrize("failure", [None, "disk", "ack"])
+def test_consumer_commits_only_after_raw_sync_and_dlq_ack(tmp_path, failure):
+    topic = "test-events"
+    records = [
+        SimpleNamespace(topic=topic, partition=p, offset=o, timestamp=1000, key=None, value=v)
+        for p, o, v in [
+            (2, 8, b'{"occurred_at":"2026-01-01T12:00:00Z","product_id":-5}'),
+            (0, 4, b"{"), (2, 9, None),
+        ]
+    ]
+    consumer = MagicMock()
+    consumer.__iter__.return_value = iter(records)
+    producer = MagicMock()
+    futures = [MagicMock(), MagicMock()]
+    producer.send.side_effect = futures
+    if failure == "ack":
+        futures[1].get.side_effect = TimeoutError("ack")
+
+    def check_at_commit(*, offsets):
+        assert sync.called
+        [raw] = tmp_path.rglob("*.jsonl")
+        assert json.loads(raw.read_bytes())["kafka"]["offset"] == 8
+        assert all(future.get.called for future in futures)
+        assert {(tp.topic, tp.partition): m.offset for tp, m in offsets.items()} == {
+            (topic, 2): 10, (topic, 0): 5,
+        }
+
+    consumer.commit.side_effect = check_at_commit
+    with (
+        patch("kafka.KafkaConsumer", return_value=consumer),
+        patch("kafka.KafkaProducer", return_value=producer),
+        patch("src.streaming.consume_web_events.ensure_topic"),
+        patch("src.streaming.consume_web_events.os.fsync") as sync,
+    ):
+        if failure == "disk":
+            sync.side_effect = OSError("disk")
+        kwargs = dict(bootstrap_servers="unused", topic=topic, data_root=tmp_path)
+        if failure:
+            with pytest.raises(OSError, match=failure):
+                consume_web_events(3, **kwargs)
+            consumer.commit.assert_not_called()
+        else:
+            consume_web_events(3, **kwargs)
+            consumer.commit.assert_called_once()
 
 
 def test_cli_accepts_controlled_counts_and_seed() -> None:

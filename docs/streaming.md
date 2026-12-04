@@ -18,7 +18,19 @@ Kafka desacopla al productor del consumidor. El productor publica eventos cuando
 - **Message key:** se usa `session_id`. Los eventos de una misma sesión llegan a la misma partición mientras no cambie el número de particiones, y Kafka solo garantiza orden dentro de una partición.
 - **Partition:** subdivisión ordenada del topic. Esta iteración usa tres particiones para observar distribución y consumo paralelo.
 - **Offset:** posición creciente de cada mensaje dentro de su partición. Permite conocer y reanudar el progreso del consumer.
-- **Consumer:** lee un número finito de mensajes, escribe raw y confirma los offsets solo después de guardar el fichero.
+- **Consumer:** `--count` cuenta mensajes leídos, incluidos los que van a la DLQ. El resumen separa raw y DLQ.
+
+### Mensajes no procesables y confirmación de offsets
+
+El consumidor envía a `retailpulse.web_events.dlq` (*dead letter queue*) los mensajes que no puede almacenar en raw: valores nulos, claves o valores con codificación UTF-8 inválida, JSON malformado o que no representa un objeto, y eventos sin un `occurred_at` válido con zona horaria. Este último campo determina la partición de raw por fecha UTC. Las reglas de negocio se aplican después: por ejemplo, un evento legible con `product_id=-5` se guarda en raw y pasa a rejected durante la validación de calidad.
+
+El consumidor confirma el siguiente offset de cada partición solo después de sincronizar y cerrar los archivos raw y de recibir la confirmación de Kafka para cada envío a la DLQ (`acks=all`). Si falla la escritura o la publicación, el lote queda sin confirmar. Al reanudar el consumo pueden aparecer duplicados si algún mensaje ya llegó a su destino (*at-least-once*). Un lote compuesto solo por mensajes no procesables puede completarse sin crear archivos raw.
+
+La DLQ conserva la clave y el valor originales, incluidos los nulos. Las cabeceras `source_topic`, `source_partition` y `source_offset` identifican el registro de origen; `source_timestamp_ms` conserva su timestamp de Kafka y `error_reason` describe el motivo del envío.
+
+El consumidor crea la DLQ cuando la necesita. La configuración local usa tres particiones, factor de replicación 3 y `cleanup.policy=delete`: los mensajes están sujetos a retención, pero no a compactación por clave. Para una prueba de failover, la DLQ debe existir antes de detener un broker.
+
+La prueba de integración utiliza topics y grupos aislados. Con los tres brokers activos y `RUN_KAFKA_INTEGRATION=1`, se ejecuta con `python -m pytest -q tests/integration/test_kafka_dlq.py`.
 
 ## ES — Evento, raw y bronze
 
@@ -258,7 +270,19 @@ Kafka decouples the producer from the consumer. The producer publishes events as
 - **Message key:** `session_id` is used. Events from the same session reach the same partition while the partition count remains unchanged, and Kafka only guarantees ordering within a partition.
 - **Partition:** an ordered subdivision of the topic. This iteration uses three partitions to demonstrate distribution and parallel consumption.
 - **Offset:** the increasing position of each message within its partition. It tracks consumer progress and allows processing to resume.
-- **Consumer:** reads a finite number of messages, writes raw data and commits offsets only after the file is stored.
+- **Consumer:** `--count` counts input messages, including dead letters. The summary reports raw and DLQ separately.
+
+### Unprocessable messages and offset commits
+
+The consumer routes messages it cannot store in raw to the dead letter queue, `retailpulse.web_events.dlq`. This includes null values, keys or values with invalid UTF-8 encoding, malformed JSON or JSON that is not an object, and events without a valid, timezone-aware `occurred_at`. That timestamp determines the UTC date partition in raw. Business rules apply later: for example, an otherwise readable event with `product_id=-5` reaches raw and moves to rejected during quality validation.
+
+The consumer commits the next offset for each partition only after it has synced and closed the raw files and Kafka has acknowledged every DLQ message (`acks=all`). A write or publication failure leaves the batch uncommitted. On restart, messages that already reached their destination may appear again (*at-least-once*). A batch containing only unprocessable messages can complete without creating a raw file.
+
+The DLQ preserves the original key and value, including nulls. The `source_topic`, `source_partition` and `source_offset` headers identify the source record; `source_timestamp_ms` preserves its Kafka timestamp and `error_reason` describes why it was routed to the DLQ.
+
+The consumer creates the DLQ on demand. The local configuration uses three partitions, a replication factor of 3 and `cleanup.policy=delete`: records are subject to retention but are not compacted by key. For a failover test, the DLQ must exist before a broker is stopped.
+
+The integration test uses isolated topics and consumer groups. With all three brokers running and `RUN_KAFKA_INTEGRATION=1` set, the command is `python -m pytest -q tests/integration/test_kafka_dlq.py`.
 
 ## EN — Event, raw and bronze storage
 

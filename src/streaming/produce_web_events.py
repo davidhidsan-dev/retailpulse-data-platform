@@ -87,10 +87,12 @@ def ensure_topic(
     topic: str,
     partition_count: int,
     replication_factor: int,
+    delete_only: bool = False,
 ) -> None:
     """Create the topic or increase it to the configured partition count."""
     from kafka import KafkaAdminClient
-    from kafka.admin import NewPartitions, NewTopic
+    from kafka.admin import ConfigResource, ConfigResourceType, NewPartitions, NewTopic
+    from kafka.errors import TopicAlreadyExistsError
 
     if partition_count <= 0:
         raise ValueError("partition_count must be positive")
@@ -100,17 +102,23 @@ def ensure_topic(
     admin = KafkaAdminClient(bootstrap_servers=bootstrap_servers)
     try:
         if topic not in admin.list_topics():
-            admin.create_topics(
-                [
-                    NewTopic(
-                        name=topic,
-                        num_partitions=partition_count,
-                        replication_factor=replication_factor,
-                    )
-                ],
-                wait_for_metadata=True,
+            new_topic = NewTopic(
+                name=topic,
+                num_partitions=partition_count,
+                replication_factor=replication_factor,
+                topic_configs={"cleanup.policy": "delete"} if delete_only else None,
             )
-            return
+            try:
+                admin.create_topics([new_topic], wait_for_metadata=True)
+                return
+            except TopicAlreadyExistsError:
+                pass  # Another consumer may have just provisioned the DLQ.
+
+        if delete_only:
+            resource = ConfigResource(ConfigResourceType.TOPIC, topic, {"cleanup.policy": None})
+            configs = admin.describe_configs([resource], config_filter="all")
+            if configs["topic"][topic]["cleanup.policy"]["value"] != "delete":
+                raise RuntimeError(f"DLQ {topic!r} requires cleanup.policy=delete")
 
         description = next(
             (
