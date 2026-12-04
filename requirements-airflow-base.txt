@@ -1,6 +1,7 @@
 # Security overrides for the Python environment shipped in the Airflow image.
 # Keep Apache Airflow itself pinned separately in Dockerfile.airflow.
 aiohttp==3.14.4
+apache-airflow-providers-smtp==3.2.2
 authlib==1.9.1
 certifi==2026.10.19
 dnspython==2.9.2
