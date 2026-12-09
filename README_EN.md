@@ -16,7 +16,7 @@ RetailPulse reproduces that process with controlled relational synthetic data.
 
 ## Current status
 
-Stable RetailPulse v2.0: completed batch pipeline and Kafka streaming vertical.
+Stable release: [RetailPulse v2.0.1](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.0.1).
 
 Included:
 
@@ -32,6 +32,7 @@ Included:
 - optional local Airflow orchestration.
 - Python producer and consumer for web events through a local three-broker Kafka cluster.
 - raw JSONL event storage with topic, partition, offset, timestamp and key.
+- a dead letter queue (DLQ) for messages the consumer cannot store in raw.
 - raw-to-bronze Parquet event conversion with ingestion metadata.
 - bronze event validation with silver, rejected and audit outputs.
 - incremental, idempotent silver-event loading into `warehouse_source.web_events`.
@@ -310,10 +311,6 @@ The pipeline architecture, project scope, result validation, final decisions, an
 - CI runs the reduced batch pipeline and idempotent streaming load against real PostgreSQL, followed by `dbt build`; the Kafka broker and Airflow are validated separately in local development.
 - Rejected records are kept in the lake, not analytical marts.
 
-## Reasonable next steps
+## Next step: local PySpark (v2.1)
 
-1. Build a simple dashboard on top of the dbt marts.
-2. Add business-oriented metrics for analytical consumption.
-3. Evaluate incremental loading or CDC for the batch flow.
-4. Add operational checks around freshness and volume.
-5. Evaluate additional extensions only when they solve a concrete project problem.
+The plan for v2.1 is to join web events with purchases from validated silver Parquet files. The analysis will identify activity on products a customer had already bought and compare pandas and PySpark results and runtimes on the same data. A dashboard based on the dbt marts remains an option for later, not a v2.1 requirement.

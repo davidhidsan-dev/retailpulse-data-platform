@@ -2,7 +2,7 @@
 
 ## ES — Objetivo
 
-Este documento resume las decisiones principales de RetailPulse v1.0. Cada decisión incluye contexto, decisión, alternativa simple y limitación.
+Este documento recoge las decisiones de diseño de los flujos batch y streaming de RetailPulse, las alternativas consideradas y sus limitaciones.
 
 ## ES — TD-001 Datos sintéticos
 
@@ -224,7 +224,7 @@ Un `event_id` existente se trata como replay y no actualiza su payload. No hay p
 
 ## EN — Objective
 
-This document summarizes the main decisions behind RetailPulse v1.0. Each decision includes context, decision, simple alternative and limitation.
+This document records the design decisions behind the RetailPulse batch and streaming pipelines, the alternatives considered and their limitations.
 
 ## EN — TD-001 Synthetic data
 

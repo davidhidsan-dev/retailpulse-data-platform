@@ -2,7 +2,7 @@
 
 ## ES — Objetivo
 
-RetailPulse v2.0 añade una primera vertical de eventos web sin modificar el pipeline batch estable de v1.0:
+RetailPulse incorporó el flujo de eventos web con Kafka en v2.0, sin modificar el pipeline batch de v1.0. En v2.0.1 se añadió la DLQ para los mensajes que el consumidor no puede guardar en raw. Los demás eventos siguen este recorrido:
 
 ```text
 synthetic web-event producer -> Kafka -> consumer -> raw -> bronze -> quality -> silver -> warehouse -> dbt
@@ -254,7 +254,7 @@ El batch obtiene snapshots relacionales completos desde PostgreSQL y continúa h
 
 ## EN — Objective
 
-RetailPulse v2.0 adds a first web-event vertical without changing the stable v1.0 batch pipeline:
+RetailPulse introduced the Kafka web-event pipeline in v2.0 without changing the v1.0 batch pipeline. Version v2.0.1 added a DLQ for messages the consumer cannot store in raw. All other events follow this path:
 
 ```text
 synthetic web-event producer -> Kafka -> consumer -> raw -> bronze -> quality -> silver -> warehouse -> dbt

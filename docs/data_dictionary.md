@@ -2,7 +2,7 @@
 
 ## ES — Objetivo
 
-Este diccionario resume las entidades, campos principales y columnas técnicas usadas en RetailPulse v1.0.
+Este diccionario describe las entidades, los campos de negocio y las columnas técnicas de los flujos batch y streaming de RetailPulse.
 
 El proyecto usa datos sintéticos, por lo que las descripciones explican el contrato técnico y analítico del pipeline, no una fuente comercial real.
 
@@ -165,7 +165,7 @@ Los modelos `stg_*` de dbt aplican casts explícitos para definir el contrato an
 
 ## EN — Objective
 
-This dictionary summarizes the main entities, fields and technical columns used in RetailPulse v1.0.
+This dictionary describes the entities, business fields and technical columns in the RetailPulse batch and streaming pipelines.
 
 The project uses synthetic data, so descriptions explain the technical and analytical contract of the pipeline, not a real commercial source.
 

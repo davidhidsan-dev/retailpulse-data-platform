@@ -2,7 +2,7 @@
 
 ## ES — Objetivo
 
-Este documento explica cómo RetailPulse v1.0 permite reejecutar etapas sin duplicar datos de forma accidental.
+Este documento explica qué datos se reemplazan al reejecutar el batch, qué ocurre al reprocesar un lote de eventos Kafka y en qué casos pueden aparecer duplicados.
 
 La idempotencia aquí es local y limitada. No pretende ser una estrategia productiva completa.
 
@@ -165,7 +165,7 @@ Limitación:
 
 ## EN — Objective
 
-This document explains how RetailPulse v1.0 allows stages to be rerun without accidentally duplicating data.
+This document explains which data is replaced when the batch pipeline runs again, what happens when a Kafka event batch is reprocessed and when duplicates can occur.
 
 Idempotency here is local and limited. It is not a full production strategy.
 
