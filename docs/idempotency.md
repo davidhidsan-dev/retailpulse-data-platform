@@ -124,6 +124,12 @@ Esta idempotencia presupone el mismo dataset sintético. No cubre regenerar clie
 
 La demo limpia se inicia explícitamente con `make reset-demo`; `seed-db` no elimina el histórico streaming de forma implícita.
 
+## ES — Análisis local con PySpark
+
+La ruta del resumen depende de la fecha batch y del conjunto de lotes de eventos, sin importar su orden. Repetir la misma selección reemplaza el Parquet solo si la ejecución termina correctamente. Los metadatos `retailpulse.inputs` permiten comprobar qué archivos se utilizaron.
+
+Por ejemplo, analizar el lote A y después A+B genera **dos resúmenes**. No deben sumarse: ambos incluyen A. Para obtener el total de los dos lotes, se utiliza el resultado de A+B.
+
 ## ES — dbt
 
 dbt reconstruye staging y marts desde `warehouse_source`.
@@ -286,6 +292,12 @@ Reprocessing reuses the existing file and `run_id`; it does not publish the batc
 This idempotency assumes the same synthetic dataset. It does not cover regenerating customers or products with another seed or volume while preserving `web_events`: historical IDs could disappear or represent different entities, so a clean demo is required.
 
 Start that clean demo explicitly with `make reset-demo`; `seed-db` does not implicitly delete streaming history.
+
+## EN — Local PySpark analysis
+
+The summary path depends on the batch date and the selected event runs, regardless of their order. Repeating the selection replaces the Parquet file only on success. Its `retailpulse.inputs` metadata identifies the files used.
+
+For example, analyzing A and then A+B produces **two summaries**. Do not add them together: both include A. Use the A+B result for the combined count.
 
 ## EN — dbt
 

@@ -58,6 +58,9 @@ flowchart TD
     event_bronze --> event_quality
     event_quality --> event_silver
     event_quality --> event_rejected
+    silver --> spark[Local PySpark]
+    event_silver --> spark
+    spark --> summary[Purchase activity Parquet]
     event_silver --> event_warehouse
     event_warehouse --> event_staging
     event_staging --> event_marts
@@ -77,6 +80,7 @@ Airflow: orchestration of existing steps
 Streaming: web events -> Kafka -> Python consumer -> raw -> bronze -> quality
                                                       ├── silver -> warehouse_source.web_events -> dbt
                                                       └── rejected + audit
+PySpark: batch silver + event silver -> local analysis -> Parquet summary
 Dashboard: outside v1.0
 ```
 
@@ -184,6 +188,14 @@ Un producer Python usa clientes y productos existentes en PostgreSQL para public
 
 Esta vertical usa tres nodos combinados KRaft, tres particiones, factor de replicación tres y mínimo de dos réplicas sincronizadas. Permite demostrar distribución, consumer groups, failover, capas lake, calidad, carga incremental y modelado dbt, pero todavía no está orquestada por Airflow.
 
+### 14. PySpark local v2.1
+
+PySpark lee directamente los Parquet de silver de una carga batch y uno o más lotes de eventos aprobados. No depende del warehouse ni de dbt y se ejecuta fuera del DAG de Airflow.
+
+Para cada cliente y producto se obtiene la primera fecha de pago de un pedido completado y pagado. Solo se considera compra previa si `payment_date < occurred_at`. El resumen cuenta eventos por día UTC, categoría, tipo de evento e historial de compra.
+
+La salida se guarda en `data/analytics/purchase_activity/`. Más detalle: [PySpark local](spark_local.md).
+
 ## ES — Por qué rejected no entra al warehouse analítico
 
 El warehouse debe modelar datos aprobados. Los registros rechazados pueden contener emails inválidos, precios negativos, estados desconocidos, claves foráneas rotas o totales inconsistentes.
@@ -259,6 +271,9 @@ flowchart TD
     event_bronze --> event_quality
     event_quality --> event_silver
     event_quality --> event_rejected
+    silver --> spark[Local PySpark]
+    event_silver --> spark
+    spark --> summary[Purchase activity Parquet]
     event_silver --> event_warehouse
     event_warehouse --> event_staging
     event_staging --> event_marts
@@ -278,6 +293,7 @@ Airflow: orchestration of existing steps
 Streaming: web events -> Kafka -> Python consumer -> raw -> bronze -> quality
                                                       ├── silver -> warehouse_source.web_events -> dbt
                                                       └── rejected + audit
+PySpark: batch silver + event silver -> local analysis -> Parquet summary
 Dashboard: outside v1.0
 ```
 
@@ -384,6 +400,14 @@ Airflow orchestrates the full batch flow with a local manual DAG. It does not co
 A Python producer uses existing PostgreSQL customers and products to publish synthetic web events across the three partitions of `retailpulse.web_events`, with `session_id` as the message key. Each session keeps one customer or remains anonymous. One or more consumers in the same group can divide the partitions and preserve the payload and the `topic`, `partition`, `offset`, `timestamp` and `key` metadata in raw JSONL. A later step flattens each raw envelope and writes one bronze Parquet file per `run_id`, preserving traceability to the source file. Validation separates silver and rejected events, with audit records per `run_id`. Only approved silver is appended idempotently to `warehouse_source.web_events`; dbt transforms it into event and session facts.
 
 This vertical uses three combined KRaft nodes, three partitions, replication factor three and a minimum of two in-sync replicas. It demonstrates distribution, consumer groups, failover, lake layers, quality, incremental loading and dbt modeling, but is not yet orchestrated by Airflow.
+
+### 14. Local PySpark v2.1
+
+PySpark reads approved silver Parquet files directly from one batch snapshot and one or more event runs. It does not depend on the warehouse or dbt and runs outside the Airflow DAG.
+
+For each customer and product, the analysis finds the earliest payment date for a completed, paid order. Only `payment_date < occurred_at` qualifies as a prior purchase. The summary counts events by UTC day, category, event type and purchase history.
+
+The output is stored in `data/analytics/purchase_activity/`. See [local PySpark](spark_local.md).
 
 ## EN — Why rejected does not enter the analytical warehouse
 

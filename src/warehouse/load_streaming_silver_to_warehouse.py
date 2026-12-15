@@ -25,10 +25,10 @@ from src.streaming.raw_to_bronze import (
 from src.streaming.validate_web_events import (
     QUALITY_METADATA_COLUMNS,
     build_event_quality_path,
-    build_streaming_audit_path,
 )
 from src.utils.database import get_engine
 from src.utils.paths import DEFAULT_DATA_ROOT
+from src.utils.quality_audit import require_approved_event_quality_run
 from src.warehouse.load_silver_to_warehouse import write_warehouse_table
 
 
@@ -98,72 +98,6 @@ def discover_streaming_silver_file(
             "More than one streaming silver run exists; provide --run-id"
         )
     return _run_id_from_silver_path(paths[0]), paths[0]
-
-
-def require_approved_event_quality_run(
-    event_date: date,
-    run_id: str,
-    *,
-    data_root: Path | str = DEFAULT_DATA_ROOT,
-) -> pd.Series:
-    """Return the latest successful audit record for one event run."""
-    audit_path = build_streaming_audit_path(data_root)
-    if not audit_path.is_file():
-        raise ValueError(
-            f"No streaming quality audit found for event_date={event_date} "
-            f"and run_id={run_id}"
-        )
-
-    audit = pd.read_parquet(audit_path)
-    required = {
-        "quality_run_id",
-        "quality_checked_at",
-        "event_date",
-        "run_id",
-        "ingestion_id",
-        "source_system",
-        "source_table",
-        "valid_rows",
-        "status",
-    }
-    missing = required.difference(audit.columns)
-    if missing:
-        raise ValueError(
-            "Streaming quality audit is missing columns: "
-            + ", ".join(sorted(missing))
-        )
-
-    checked_at = pd.to_datetime(
-        audit["quality_checked_at"], errors="coerce", utc=True
-    )
-    event_dates = pd.to_datetime(audit["event_date"], errors="coerce").dt.date
-    selected = audit.loc[
-        event_dates.eq(event_date)
-        & audit["run_id"].eq(run_id)
-        & audit["source_system"].eq(SOURCE_SYSTEM)
-        & audit["source_table"].eq(SOURCE_TABLE)
-    ].copy()
-    selected["_checked_at"] = checked_at.loc[selected.index]
-    if selected.empty:
-        raise ValueError(
-            f"No streaming quality audit found for event_date={event_date} "
-            f"and run_id={run_id}"
-        )
-    if selected["_checked_at"].isna().any():
-        raise ValueError("Streaming quality audit has invalid quality_checked_at")
-
-    latest = selected.sort_values("_checked_at").iloc[-1]
-    if latest["status"] not in {"passed", "warning"}:
-        raise ValueError(
-            f"Latest streaming quality run did not approve run_id={run_id}"
-        )
-    if not isinstance(latest["quality_run_id"], str) or not latest[
-        "quality_run_id"
-    ]:
-        raise ValueError("Latest streaming quality audit has no quality_run_id")
-    if not isinstance(latest["ingestion_id"], str) or not latest["ingestion_id"]:
-        raise ValueError("Latest streaming quality audit has no ingestion_id")
-    return latest
 
 
 def read_approved_streaming_silver(

@@ -1,0 +1,4 @@
+pyspark==4.3.0
+# Keep the optional Spark environment independent of batch (pandas 3.x).
+pandas==2.3.3
+pyarrow==25.0.1

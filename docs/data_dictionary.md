@@ -157,6 +157,20 @@ La calidad de eventos utiliza `data/audit/streaming_quality_runs.parquet`. Conse
 | `fact_web_events` | una fila por `event_id` | Hecho de comportamiento web validado. |
 | `fact_web_sessions` | una fila por `session_id` | Resumen de actividad y productos por sesión. |
 
+## ES — Actividad de compra y navegación (PySpark)
+
+En `data/analytics/purchase_activity/` cada fila representa una combinación observada de los cuatro primeros campos. La fecha de la carpeta (`load_date`) identifica la carga batch, no el día de la visita.
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `event_date` | date | Día UTC de la acción, obtenido de `occurred_at`. |
+| `category` | string | Categoría del producto en la carga batch seleccionada. |
+| `event_type` | string | Vista de producto (`product_view`) o acción de añadir al carrito (`add_to_cart`). |
+| `purchase_history` | string | Compra anterior observada (`prior_purchase`), sin compra anterior observada (`no_prior_purchase`) o cliente sin identificar (`anonymous`). |
+| `event_count` | int64 | Número de eventos distintos del grupo. No es un recuento de clientes ni de ventas. |
+
+El metadato Parquet `retailpulse.inputs` contiene la ruta, `quality_run_id`, `ingestion_id` y `valid_rows` de cada entrada. No es una columna del resumen. [Ejemplo de cálculo](spark_local.md).
+
 ## ES — Nota sobre tipos
 
 Los modelos `stg_*` de dbt aplican casts explícitos para definir el contrato analítico. Los IDs técnicos son enteros positivos compatibles con PostgreSQL `INTEGER`; los importes son numéricos, los timestamps están tipados y los campos descriptivos son texto.
@@ -319,6 +333,20 @@ Event quality uses `data/audit/streaming_quality_runs.parquet`. It keeps the sam
 | `fact_inventory` | one row per `product_id` | Analytical inventory snapshot by product. |
 | `fact_web_events` | one row per `event_id` | Validated web-behavior fact. |
 | `fact_web_sessions` | one row per `session_id` | Session activity and product summary. |
+
+## EN — Web activity and purchase history (PySpark)
+
+Each row in `data/analytics/purchase_activity/` represents an observed combination of the first four fields. The directory date (`load_date`) identifies the batch load, not the visit date.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `event_date` | date | UTC day of the action, derived from `occurred_at`. |
+| `category` | string | Product category in the selected batch. |
+| `event_type` | string | Product view (`product_view`) or cart addition (`add_to_cart`). |
+| `purchase_history` | string | Earlier purchase observed (`prior_purchase`), none observed (`no_prior_purchase`) or unidentified customer (`anonymous`). |
+| `event_count` | int64 | Distinct events in this group, not customers or sales. |
+
+The Parquet metadata key `retailpulse.inputs` lists each input path, `quality_run_id`, `ingestion_id` and `valid_rows`. It is not a summary column. [Worked example](spark_local.md).
 
 ## EN — Type note
 

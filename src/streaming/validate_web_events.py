@@ -35,7 +35,7 @@ from src.streaming.raw_to_bronze import (
     resolve_event_date,
 )
 from src.streaming.web_events import ALLOWED_EVENT_TYPES
-from src.utils.paths import DEFAULT_DATA_ROOT
+from src.utils.paths import DEFAULT_DATA_ROOT, build_streaming_audit_path
 
 
 LOGGER = logging.getLogger(__name__)
@@ -105,13 +105,6 @@ def build_event_quality_path(
         / f"event_date={resolved_date.isoformat()}"
         / f"web_events_{run_id}{suffix}.parquet"
     )
-
-
-def build_streaming_audit_path(
-    data_root: Path | str = DEFAULT_DATA_ROOT,
-) -> Path:
-    """Return the Kafka event-quality audit path."""
-    return Path(data_root) / "audit" / "streaming_quality_runs.parquet"
 
 
 def discover_bronze_event_files(

@@ -68,3 +68,10 @@ def build_lake_path(
 def build_audit_path(data_root: Path | str = DEFAULT_DATA_ROOT) -> Path:
     """Return the shared quality-run audit path."""
     return Path(data_root) / "audit" / "quality_runs.parquet"
+
+
+def build_streaming_audit_path(
+    data_root: Path | str = DEFAULT_DATA_ROOT,
+) -> Path:
+    """Return the Kafka event-quality audit path."""
+    return Path(data_root) / "audit" / "streaming_quality_runs.parquet"

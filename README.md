@@ -16,7 +16,7 @@ RetailPulse reproduce ese proceso con datos sintéticos relacionales y controlad
 
 ## Estado actual
 
-Versión estable: [RetailPulse v2.0.1](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.0.1).
+**RetailPulse v2.1 — PySpark local** · [Última versión publicada](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/latest)
 
 Incluye:
 
@@ -37,9 +37,12 @@ Incluye:
 - validación de eventos bronze con salidas silver, rejected y audit.
 - carga incremental e idempotente de eventos silver en `warehouse_source.web_events`.
 - modelos dbt `stg_web_events`, `fact_web_events` y `fact_web_sessions`.
+- análisis de actividad web sobre productos comprados previamente con PySpark local y comparación opcional con pandas.
 - tests unitarios y un recorrido reducido con PostgreSQL real y dbt en GitHub Actions.
 
 La v1.0 cubre el pipeline batch completo. La v2.0 extiende el flujo Kafka desde producción y consumo hasta calidad, warehouse y marts dbt.
+
+La v2.1 cruza las compras y los eventos web directamente desde los Parquet aprobados de silver, sin depender del warehouse.
 
 ## Arquitectura
 
@@ -47,6 +50,7 @@ La v1.0 cubre el pipeline batch completo. La v2.0 extiende el flujo Kafka desde 
 Batch:     PostgreSQL → Python → raw/bronze → quality → silver → warehouse → dbt
 Streaming: web events → Kafka → consumer → raw → bronze → quality → silver → warehouse → dbt
                                                                └→ rejected/audit
+PySpark:   batch silver + event silver → local[2] → Parquet (data/analytics/)
 ```
 
 Airflow no transforma datos. Solo coordina comandos Python y dbt ya existentes.
@@ -78,6 +82,7 @@ El linaje incluye tanto los modelos batch como `stg_web_events`, `fact_web_event
 - Apache Airflow local
 - Apache Kafka local
 - Docker Compose
+- PySpark local y Java 17 (opcionales)
 - pytest
 - GitHub Actions
 - SQL
@@ -148,7 +153,7 @@ Para demostrar rejected records sin alterar el lote normal: `make quality-events
 
 El consumer muestra el `run_id` dentro del nombre del fichero raw; reutilízalo en bronze, calidad y warehouse para reprocesar exactamente ese lote sin volver a publicarlo. Para un lote Kafka nuevo usa una `EVENT_SEED` no utilizada: no reutilices la misma seed cambiando `EVENT_COUNT`, porque podría repetir `event_id` con otro contenido. Usa `make kafka-reset` antes de una demo aislada de consumer groups o failover; elimina únicamente los mensajes, offsets y contenedores Kafka locales.
 
-Para cambiar la semilla o el número de clientes/productos del dataset batch, comienza una demo completa limpia con `make reset-demo`. El reinicio elimina contenedores, volúmenes Docker, datos generados del lake y artefactos dbt; no elimina código, `.env`, `.venv`, documentación ni capturas.
+Para cambiar la semilla o el número de clientes/productos del dataset batch, comienza una demo completa limpia con `make reset-demo`. El reinicio elimina contenedores, volúmenes Docker, datos generados del lake (excepto `data/analytics/`) y artefactos dbt; no elimina código, `.env`, `.venv`, documentación ni capturas.
 
 Más detalle: [`docs/streaming.md`](docs/streaming.md).
 
@@ -263,6 +268,7 @@ Más detalle: [`docs/warehouse_model.md`](docs/warehouse_model.md).
 ├── docs/                         # Documentación técnica
 ├── sql/                          # SQL de esquemas fuente y warehouse
 ├── src/
+│   ├── spark/                    # Actividad web y compras anteriores
 │   ├── ingest/                   # Ingesta PostgreSQL → lake
 │   ├── streaming/                # Producer, consumer y modelo de eventos Kafka
 │   ├── quality/                  # Calidad, rejected y demo
@@ -274,6 +280,7 @@ Más detalle: [`docs/warehouse_model.md`](docs/warehouse_model.md).
 ├── Dockerfile.airflow
 ├── constraints.txt               # Resolución exacta probada en Python 3.11
 ├── Makefile
+├── requirements-spark.txt
 └── requirements.txt
 ```
 
@@ -289,6 +296,7 @@ Más detalle: [`docs/warehouse_model.md`](docs/warehouse_model.md).
 - [`docs/limitations.md`](docs/limitations.md)
 - [`docs/orchestration.md`](docs/orchestration.md)
 - [`docs/streaming.md`](docs/streaming.md)
+- [`docs/spark_local.md`](docs/spark_local.md)
 - [`docs/runbook.md`](docs/runbook.md)
 - [`docs/technical_decisions.md`](docs/technical_decisions.md)
 
@@ -311,6 +319,10 @@ La arquitectura del pipeline, el alcance del proyecto, la validación de resulta
 - CI ejecuta el pipeline batch reducido y la carga streaming idempotente con PostgreSQL real, además de `dbt build`; el broker Kafka y Airflow se validan por separado en local.
 - Rejected se conserva en el lake, no en marts analíticos.
 
-## Próximo paso: PySpark local (v2.1)
+## PySpark local (v2.1)
 
-Para v2.1 está previsto cruzar eventos web y compras a partir de archivos Parquet de la capa silver ya validados. El análisis distinguirá la actividad sobre productos que el cliente ya había comprado y comparará los resultados y tiempos de pandas y PySpark sobre los mismos datos. Un dashboard sobre los marts de dbt queda como opción posterior, no como requisito de v2.1.
+El análisis cruza los Parquet de silver de PostgreSQL y Kafka para comprobar si el cliente ya había comprado el producto en el momento del evento. Solo cuentan pagos anteriores al evento (`payment_date < occurred_at`). El resultado se guarda en `data/analytics/purchase_activity/`.
+
+Se ejecuta en un entorno independiente con Java 17 y `requirements-spark.txt`. La opción `--compare-pandas` compara los resultados y tiempos de ambos motores. La CI incluye un job independiente, `spark-local`.
+
+Ejemplo, instalación y comandos: [PySpark local](docs/spark_local.md).

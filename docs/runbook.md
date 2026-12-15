@@ -100,6 +100,18 @@ make dbt-test
 
 La carga exige audit aprobado y silver coherente con bronze. Repetir `load-events-warehouse` no duplica `event_id`; informa las filas ya existentes como duplicados omitidos. No cargues el `run_id=quality-demo` como dataset normal.
 
+## ES — Análisis con PySpark local (opcional)
+
+Conserva las particiones bronze y silver y sus auditorías después de `quality` y `quality-events`. El análisis lee archivos locales; no necesita que Docker siga activo ni que se haya ejecutado dbt.
+
+Instala Java 17 y prepara el [entorno independiente de PySpark](spark_local.md). En este ejemplo de PowerShell, sustituye `2026-12-09` por la fecha batch y `2026-01-01:demo` por la fecha y el identificador de tu lote de eventos:
+
+```powershell
+.\.venv-spark\Scripts\python.exe -m src.spark.run --load-date 2026-12-09 --event-run 2026-01-01:demo --compare-pandas
+```
+
+El comando muestra los tiempos de ambos motores y la ruta del resultado. Si los recuentos por grupo difieren, no publica el archivo. Para analizar varios lotes de la misma simulación, repite `--event-run`.
+
 ## ES — Ejecución con fechas explícitas
 
 ```bash
@@ -196,6 +208,8 @@ Este comando ejecuta `docker compose down`: detiene y elimina todos los contened
 
 Para reiniciar intencionadamente toda la demo usa `make reset-demo`. Primero valida que las rutas gestionadas pertenecen al repositorio; después elimina contenedores y volúmenes Compose, vacía las capas generadas de `data/` conservando `.gitkeep` y elimina `dbt/target` y `dbt/logs`. No elimina código, `.env`, `.venv`, documentación, perfiles dbt ni capturas.
 
+El reinicio **no borra `data/analytics/`**. Un resumen de Spark puede corresponder a datos anteriores al reinicio. Antes de utilizarlo, comprueba los metadatos `retailpulse.inputs` o vuelve a ejecutar el análisis con los lotes nuevos.
+
 ## ES — Salidas esperadas
 
 ```text
@@ -206,6 +220,7 @@ data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
 data/audit/quality_runs.parquet
 data/audit/streaming_quality_runs.parquet
 data/silver/kafka/web_events/event_date=YYYY-MM-DD/web_events_<run_id>.parquet
+data/analytics/purchase_activity/load_date=YYYY-MM-DD/<selection>.parquet
 ```
 
 Tablas warehouse:
@@ -415,6 +430,18 @@ make dbt-test
 
 Loading requires approved audit and silver consistent with bronze. Repeating `load-events-warehouse` does not duplicate `event_id`; it reports existing rows as skipped duplicates. Do not load `run_id=quality-demo` as a normal dataset.
 
+## EN — Local PySpark analysis (optional)
+
+Keep the bronze and silver partitions and their audits after `quality` and `quality-events`. The analysis reads local files. Docker need not be running and dbt is not a prerequisite.
+
+Install Java 17 and set up the [separate PySpark environment](spark_local.md). In this PowerShell example, replace `2026-12-09` with the batch date and `2026-01-01:demo` with your event date and run ID:
+
+```powershell
+.\.venv-spark\Scripts\python.exe -m src.spark.run --load-date 2026-12-09 --event-run 2026-01-01:demo --compare-pandas
+```
+
+The command prints both timings and the output path. If counts differ for any group, it does not publish the file. Repeat `--event-run` to include multiple runs from the same simulation.
+
 ## EN — Explicit-date execution
 
 ```bash
@@ -511,6 +538,8 @@ This command runs `docker compose down`: it stops and removes every container in
 
 To intentionally reset the full demo, use `make reset-demo`. It first validates that every managed path belongs to the repository; it then removes Compose containers and volumes, clears generated `data/` layers while preserving `.gitkeep`, and removes `dbt/target` and `dbt/logs`. It does not remove code, `.env`, `.venv`, documentation, dbt profiles or screenshots.
 
+The reset **does not clear `data/analytics/`**. A Spark summary may predate the reset. Check its `retailpulse.inputs` metadata or rerun the analysis with the new inputs before using it.
+
 ## EN — Expected outputs
 
 ```text
@@ -521,6 +550,7 @@ data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
 data/audit/quality_runs.parquet
 data/audit/streaming_quality_runs.parquet
 data/silver/kafka/web_events/event_date=YYYY-MM-DD/web_events_<run_id>.parquet
+data/analytics/purchase_activity/load_date=YYYY-MM-DD/<selection>.parquet
 ```
 
 Warehouse tables:

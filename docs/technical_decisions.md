@@ -220,6 +220,24 @@ Aplicar el mismo full refresh del pipeline batch.
 
 Un `event_id` existente se trata como replay y no actualiza su payload. No hay particionado ni estrategia de corrección histórica.
 
+## ES — TD-013 PySpark local sobre silver
+
+### Contexto
+
+Para saber si un cliente ya había comprado el producto que visita hay que combinar el historial de pagos con los eventos web.
+
+### Decisión
+
+Leer con PySpark en `local[2]` una carga batch y lotes de eventos aprobados desde silver. Así se pueden elegir las entradas sin modificar el warehouse ni los modelos dbt.
+
+### Alternativa simple
+
+Calcular el resumen con pandas. La opción `--compare-pandas` utiliza esta alternativa para comprobar los recuentos con las mismas entradas.
+
+### Limitación
+
+El análisis se ejecuta en un solo equipo. La comparación con pandas requiere que los datos de entrada quepan en memoria.
+
 ---
 
 ## EN — Objective
@@ -441,3 +459,21 @@ Use the same full refresh as the batch pipeline.
 ### Limitation
 
 An existing `event_id` is treated as a replay and does not update its payload. There is no physical partitioning or historical-correction strategy.
+
+## EN — TD-013 Local PySpark over silver
+
+### Context
+
+Identifying whether a customer has previously bought a product they view requires combining payment history with web events.
+
+### Decision
+
+Use PySpark in `local[2]` mode to read one approved batch snapshot and selected event runs from silver. This allows input selection without changing the warehouse or dbt models.
+
+### Simple alternative
+
+Calculate the summary with pandas. The `--compare-pandas` option uses this alternative to check counts on the same inputs.
+
+### Limitation
+
+The analysis runs on a single machine. Comparing with pandas requires the input data to fit in memory.

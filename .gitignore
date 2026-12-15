@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 .venv/
+.venv-spark/
 venv/
 
 # Python
@@ -27,6 +28,7 @@ data/silver/*
 data/rejected/*
 data/audit/*
 data/demo/
+data/analytics/
 !data/raw/.gitkeep
 !data/bronze/.gitkeep
 !data/silver/.gitkeep

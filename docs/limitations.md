@@ -2,7 +2,7 @@
 
 ## ES — Objetivo
 
-Este documento resume las limitaciones conocidas del pipeline batch v1.0 y la vertical streaming v2.0 para evitar vender el proyecto como algo que todavía no es.
+Este documento resume las limitaciones conocidas del pipeline batch v1.0, la vertical streaming v2.0 y el análisis local con PySpark v2.1 para evitar vender el proyecto como algo que todavía no es.
 
 ## ES — Datos sintéticos
 
@@ -100,12 +100,18 @@ Limitaciones:
 - sin backfills avanzados.
 - sin gestión productiva de usuarios y permisos.
 
+## ES — PySpark local
+
+- `local[2]` ejecuta hasta dos tareas en un equipo, no en un clúster.
+- El resumen debe caber en memoria. La comparación con pandas también carga las entradas en memoria.
+- `no_prior_purchase` indica que no consta un pago anterior en la carga seleccionada, no que el cliente nunca haya comprado el producto.
+- Spark detecta referencias ausentes, pero no puede distinguir clientes o productos de distintas simulaciones que reutilizan el mismo ID.
+
 ## ES — Herramientas fuera del alcance actual
 
 No forman parte del alcance actual:
 
 - dashboard.
-- Spark.
 - MongoDB.
 - ML.
 - GenAI.
@@ -124,7 +130,7 @@ La prioridad es que ambos flujos sean claros, reproducibles y explicables.
 
 ## EN — Objective
 
-This document summarizes the known limitations of the v1.0 batch pipeline and v2.0 streaming vertical to avoid presenting the project as something it is not yet.
+This document summarizes the known limitations of the v1.0 batch pipeline, v2.0 streaming vertical and v2.1 local PySpark analysis to avoid presenting the project as something it is not yet.
 
 ## EN — Synthetic data
 
@@ -222,12 +228,18 @@ Limitations:
 - no advanced backfills.
 - no production user and permission management.
 
+## EN — Local PySpark
+
+- `local[2]` runs up to two tasks on one machine, not a cluster.
+- The summary must fit in memory. The pandas comparison also loads the inputs into memory.
+- `no_prior_purchase` means there is no record of an earlier payment in the selected snapshot, not that the customer never bought the product.
+- Spark detects missing references but cannot distinguish customers or products from different simulations that reuse the same ID.
+
 ## EN — Tools outside the current scope
 
 The following are not part of the current scope:
 
 - dashboard.
-- Spark.
 - MongoDB.
 - ML.
 - GenAI.
