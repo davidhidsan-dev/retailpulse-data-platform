@@ -1,479 +1,115 @@
-# Technical Decisions / Decisiones Técnicas
+# Technical Decisions / Decisiones técnicas
 
-## ES — Objetivo
+## ES — ¿Por qué estas decisiones?
 
-Este documento recoge las decisiones de diseño de los flujos batch y streaming de RetailPulse, las alternativas consideradas y sus limitaciones.
+Los pedidos llegan como una copia completa de la tienda y las visitas como eventos individuales. Esa diferencia explica por qué conservamos formatos raw distintos y por qué las dos cargas del warehouse no funcionan igual.
 
 ## ES — TD-001 Datos sintéticos
 
-### Contexto
-
-El proyecto necesita una fuente repetible con clientes, productos, inventario, pedidos, líneas de pedido y pagos.
-
-### Decisión
-
-Generar datos sintéticos con Python manteniendo relaciones consistentes.
-
-### Alternativa simple
-
-Usar un CSV público.
-
-### Limitación
-
-Los datos no representan un negocio real. Sirven para demostrar ingeniería de datos, no conclusiones comerciales reales.
+Un CSV público permite explorar ventas, pero no elegir cuántos clientes, pedidos y pagos relacionados generar. El [generador](../src/synthetic_data/generate_retail_data.py) permite repetir la simulación con la misma configuración. Las distribuciones reflejan sus reglas, no una tienda real.
 
 ## ES — TD-002 PostgreSQL como fuente y warehouse local
 
-### Contexto
+Para probar restricciones de origen y consultar los resultados con SQL, usamos dos esquemas de PostgreSQL: `public` y `warehouse_source`. Trabajar solo con archivos evitaría mantener una base de datos, pero no permitiría probar esas restricciones. Los esquemas separan las tablas, no los recursos del servidor.
 
-Se necesita una fuente relacional y un destino SQL ejecutable en local.
+## ES — TD-003 Raw en CSV y JSONL
 
-### Decisión
-
-Usar PostgreSQL como sistema operacional simulado y como warehouse local en esquemas separados.
-
-### Alternativa simple
-
-Usar solo CSV/Parquet.
-
-### Limitación
-
-Usar la misma tecnología para fuente y warehouse es una simplificación local, no una arquitectura productiva.
-
-## ES — TD-003 Raw CSV
-
-### Contexto
-
-Conviene conservar una copia legible de lo extraído.
-
-### Decisión
-
-Guardar raw como CSV.
-
-### Alternativa simple
-
-Escribir directamente a Parquet.
-
-### Limitación
-
-CSV es menos robusto para tipos, pero es fácil de inspeccionar.
+Escribir únicamente Parquet ahorraría una copia. Conservamos también un CSV por tabla para poder inspeccionar una fila sin herramientas especiales. Como el CSV no conserva los tipos de PostgreSQL, [bronze](ingestion.md) se escribe desde los datos en memoria. Para Kafka, JSONL permite conservar la estructura del mensaje y sus metadatos.
 
 ## ES — TD-004 Bronze y silver en Parquet
 
-### Contexto
-
-Las capas procesables necesitan formato eficiente y más estable que CSV.
-
-### Decisión
-
-Usar Parquet para bronze y silver.
-
-### Alternativa simple
-
-Usar CSV en todas las capas.
-
-### Limitación
-
-Parquet requiere dependencias adicionales y no es tan legible manualmente.
+Si todos los archivos fueran CSV, cada lector tendría que interpretar de nuevo las fechas y los números. Parquet conserva tipos y permite leer solo las columnas necesarias. A cambio, para inspeccionarlo se necesita un lector compatible, como PyArrow.
 
 ## ES — TD-005 Separar silver y rejected
 
-### Contexto
-
-Los registros inválidos no deben contaminar métricas, pero tampoco deben perderse.
-
-### Decisión
-
-Escribir válidos en silver e inválidos en rejected.
-
-### Alternativa simple
-
-Fallar todo el pipeline ante el primer error.
-
-### Limitación
-
-Añade rutas y documentación, pero mejora diagnóstico y auditoría.
+Detener el batch al primer error impediría ver el resto de los problemas. [Calidad](data_quality.md) separa las filas por destino y guarda el motivo de cada rechazo. Mantener esos archivos requiere espacio adicional y no significa que se pueda publicar cualquier resultado: siguen vigentes los límites de rechazo del batch.
 
 ## ES — TD-006 Audit de calidad
 
-### Contexto
-
-Hay que conocer filas leídas, válidas, rechazadas y estado por tabla.
-
-### Decisión
-
-Guardar `data/audit/quality_runs.parquet`.
-
-### Alternativa simple
-
-Mostrar solo logs por consola.
-
-### Limitación
-
-Es auditoría local, no observabilidad productiva ni alertas.
+Los logs ayudan a investigar un fallo. Para decidir si una carga puede continuar también necesitamos saber qué validación aprobó los archivos y cuántas filas esperaba. `quality_runs.parquet` y `streaming_quality_runs.parquet` dejan esa evidencia en `data/audit/`. No generan alertas ni coordinan escrituras simultáneas.
 
 ## ES — TD-007 dbt para modelado analítico
 
-### Contexto
-
-Las transformaciones analíticas deben vivir en SQL versionado con dependencias y tests.
-
-### Decisión
-
-Usar dbt para staging y marts.
-
-### Alternativa simple
-
-Escribir SQL suelto o transformar todo con Python.
-
-### Limitación
-
-Añade herramienta, pero mejora contratos, lineage y documentación.
+Con scripts SQL independientes habría que ordenar las consultas y ejecutar sus comprobaciones por separado. En [dbt](warehouse_model.md), `source()` y `ref()` declaran las dependencias entre tablas, vistas y marts. Esto permite reconstruir y probar los modelos, pero requiere configurar el perfil de conexión.
 
 ## ES — TD-008 Staging tipado
 
-### Contexto
-
-Aunque pandas cargue tipos razonables, dbt debe definir contrato explícito.
-
-### Decisión
-
-Los `stg_*` seleccionan columnas y aplican casts.
-
-### Alternativa simple
-
-Usar `select *`.
-
-### Limitación
-
-Algunos casts son redundantes, pero hacen el modelo más revisable.
+Un `select *` incorporaría automáticamente cualquier columna nueva. Las vistas `stg_*` enumeran los campos y fijan sus tipos con `cast`. Algunos tipos ya coinciden, pero un cambio de contrato queda visible al revisar el SQL.
 
 ## ES — TD-009 Airflow solo orquesta
 
-### Contexto
-
-El pipeline tiene varias etapas independientes.
-
-### Decisión
-
-Airflow ejecuta comandos existentes y muestra logs por tarea.
-
-### Alternativa simple
-
-Usar solo Makefile.
-
-### Limitación
-
-Airflow añade complejidad local, por eso no debe contener lógica de negocio.
+El Makefile basta para ejecutar el batch. [Airflow](orchestration.md) añade historial, logs y reintentos por tarea a costa de ejecutar otro servicio. Como el DAG llama a las mismas interfaces de línea de comandos, no hay una segunda versión de las reglas de negocio.
 
 ## ES — TD-010 Docker Compose único con servicios seleccionables
 
-### Contexto
+En lugar de mantener varios archivos Compose, el [Makefile](../Makefile) selecciona servicios del mismo proyecto: `make up` inicia PostgreSQL, `make airflow-up` añade Airflow y `make kafka-up` inicia los tres brokers. Esta separación vale para el arranque: `make down` elimina los contenedores de todo el proyecto.
 
-Airflow es pesado y no debe complicar el flujo básico.
+## ES — TD-011 Reemplazo completo del batch
 
-### Decisión
-
-Mantener PostgreSQL y Airflow en un único `docker-compose.yml`, seleccionando los servicios desde los comandos del Makefile.
-
-### Alternativa simple
-
-Archivos Compose separados para PostgreSQL y Airflow.
-
-### Limitación
-
-Es necesario indicar el servicio `postgres` para que el flujo básico no levante también Airflow.
-
-## ES — TD-011 Full refresh en v1.0
-
-### Contexto
-
-La prioridad es cerrar un flujo end-to-end claro.
-
-### Decisión
-
-Cargar `warehouse_source` con replace completo.
-
-### Alternativa simple
-
-Append sin control.
-
-### Limitación
-
-No conserva histórico ni demuestra incrementalidad.
+Cada extracción contiene tablas completas. Añadir sus filas al final duplicaría pedidos ya cargados. El cargador reemplaza las filas de las seis tablas dentro de una transacción, sin eliminar las tablas de las que dependen las vistas. El warehouse no guarda versiones anteriores del batch.
 
 ## ES — TD-012 Append idempotente para eventos
 
-### Contexto
-
-Los eventos son datos acumulativos y reemplazar toda la tabla borraría ejecuciones anteriores.
-
-### Decisión
-
-Añadir silver aprobado a `warehouse_source.web_events` y usar `event_id` como clave primaria con `ON CONFLICT DO NOTHING`.
-
-### Alternativa simple
-
-Aplicar el mismo full refresh del pipeline batch.
-
-### Limitación
-
-Un `event_id` existente se trata como replay y no actualiza su payload. No hay particionado ni estrategia de corrección histórica.
+Reemplazar `web_events` en cada carga borraría visitas anteriores. `event_id` es la clave primaria y `ON CONFLICT DO NOTHING` permite [repetir la carga](idempotency.md) sin duplicarlas. También implica que reenviar un evento con cambios no corrige la versión almacenada.
 
 ## ES — TD-013 PySpark local sobre silver
 
-### Contexto
-
-Para saber si un cliente ya había comprado el producto que visita hay que combinar el historial de pagos con los eventos web.
-
-### Decisión
-
-Leer con PySpark en `local[2]` una carga batch y lotes de eventos aprobados desde silver. Así se pueden elegir las entradas sin modificar el warehouse ni los modelos dbt.
-
-### Alternativa simple
-
-Calcular el resumen con pandas. La opción `--compare-pandas` utiliza esta alternativa para comprobar los recuentos con las mismas entradas.
-
-### Limitación
-
-El análisis se ejecuta en un solo equipo. La comparación con pandas requiere que los datos de entrada quepan en memoria.
+Para relacionar visitas y pagos anteriores queremos elegir una carga y unos lotes concretos sin sustituir el contenido del warehouse. [PySpark](spark_local.md) lee esos Parquet en `local[2]`. `--compare-pandas` repite el cálculo con pandas y verifica los recuentos. Ambos se ejecutan en un solo equipo y, para comparar, todas las entradas deben caber en memoria.
 
 ---
 
-## EN — Objective
+## EN — Why these choices?
 
-This document records the design decisions behind the RetailPulse batch and streaming pipelines, the alternatives considered and their limitations.
+Orders arrive as a full snapshot and visits as individual events. This difference explains why we keep different raw formats and use two warehouse loading strategies.
 
 ## EN — TD-001 Synthetic data
 
-### Context
-
-The project needs a repeatable source with customers, products, inventory, orders, order items and payments.
-
-### Decision
-
-Generate synthetic data with Python while keeping consistent relationships.
-
-### Simple alternative
-
-Use a public CSV dataset.
-
-### Limitation
-
-The data does not represent a real business. It demonstrates data engineering, not real commercial insights.
+A public CSV lets us explore sales but not choose how many related customers, orders and payments to create. The [generator](../src/synthetic_data/generate_retail_data.py) reproduces the simulation given the same settings. Distributions reflect its rules, not a real store.
 
 ## EN — TD-002 PostgreSQL as source and local warehouse
 
-### Context
+Two PostgreSQL schemas, `public` and `warehouse_source`, let us test source constraints and query results in SQL. Files alone would avoid running a database but would not exercise those constraints. Schemas separate tables, not server resources.
 
-The project needs a relational source and a local SQL destination.
+## EN — TD-003 Raw CSV and JSONL
 
-### Decision
-
-Use PostgreSQL as both the simulated operational system and local warehouse, separated by schemas.
-
-### Simple alternative
-
-Use only CSV/Parquet.
-
-### Limitation
-
-Using the same technology for source and warehouse is a local simplification, not a production architecture.
-
-## EN — TD-003 Raw CSV
-
-### Context
-
-It is useful to keep a readable copy of what was extracted.
-
-### Decision
-
-Store raw as CSV.
-
-### Simple alternative
-
-Write directly to Parquet.
-
-### Limitation
-
-CSV is weaker for types, but easy to inspect.
+Writing only Parquet would save a copy. We also keep a CSV per table to inspect a row without special tools. Since CSV does not preserve PostgreSQL types, [bronze](ingestion.md) is written from the in-memory data. For Kafka, JSONL retains message structure and metadata.
 
 ## EN — TD-004 Bronze and silver in Parquet
 
-### Context
-
-Processing layers need an efficient and more stable format than CSV.
-
-### Decision
-
-Use Parquet for bronze and silver.
-
-### Simple alternative
-
-Use CSV in every layer.
-
-### Limitation
-
-Parquet requires extra dependencies and is less manually readable.
+With CSV throughout, every reader would have to infer dates and numbers again. Parquet retains types and lets readers select only the columns they need. Inspecting it requires a compatible reader such as PyArrow.
 
 ## EN — TD-005 Separate silver and rejected
 
-### Context
-
-Invalid records should not contaminate metrics, but they should not disappear.
-
-### Decision
-
-Write valid records to silver and invalid records to rejected.
-
-### Simple alternative
-
-Fail the whole pipeline on the first error.
-
-### Limitation
-
-It adds paths and documentation, but improves diagnosis and auditability.
+Stopping the batch at the first error would hide the remaining problems. [Quality](data_quality.md) separates rows by destination and records each rejection reason. Keeping these files costs extra space and does not guarantee publication: batch rejection limits still apply.
 
 ## EN — TD-006 Quality audit
 
-### Context
-
-The pipeline should expose input, valid, rejected and status counts by table.
-
-### Decision
-
-Store `data/audit/quality_runs.parquet`.
-
-### Simple alternative
-
-Print only console logs.
-
-### Limitation
-
-It is local audit, not production observability or alerting.
+Logs help investigate failures. To decide whether a load can proceed, we also need the validation that approved the files and the expected row counts. `quality_runs.parquet` and `streaming_quality_runs.parquet` record this in `data/audit/`. They do not generate alerts or coordinate concurrent writes.
 
 ## EN — TD-007 dbt for analytical modeling
 
-### Context
-
-Analytical transformations should live in versioned SQL with dependencies and tests.
-
-### Decision
-
-Use dbt for staging and marts.
-
-### Simple alternative
-
-Write standalone SQL or transform everything with Python.
-
-### Limitation
-
-It adds a tool, but improves contracts, lineage and documentation.
+Standalone SQL scripts would require ordering queries and running checks separately. In [dbt](warehouse_model.md), `source()` and `ref()` declare dependencies between tables, views and marts. This supports rebuilding and testing models but requires a connection profile.
 
 ## EN — TD-008 Typed staging
 
-### Context
-
-Even if pandas loads reasonable types, dbt should define an explicit contract.
-
-### Decision
-
-`stg_*` models select columns and apply casts.
-
-### Simple alternative
-
-Use `select *`.
-
-### Limitation
-
-Some casts are redundant, but they make the model easier to review.
+A `select *` would silently include new columns. The `stg_*` views list fields and set their types with `cast`. Some types already match, but contract changes become visible in SQL review.
 
 ## EN — TD-009 Airflow only orchestrates
 
-### Context
-
-The pipeline has several independent stages.
-
-### Decision
-
-Airflow runs existing commands and exposes task logs.
-
-### Simple alternative
-
-Use only Makefile.
-
-### Limitation
-
-Airflow adds local complexity, so it must not contain business logic.
+The Makefile is enough to run the batch. [Airflow](orchestration.md) adds history, logs and per-task retries at the cost of another service. The DAG calls the same command-line interfaces, avoiding a second implementation of business rules.
 
 ## EN — TD-010 Single Docker Compose with selectable services
 
-### Context
+Instead of maintaining separate Compose files, the [Makefile](../Makefile) selects services in one project: `make up` starts PostgreSQL, `make airflow-up` includes Airflow and `make kafka-up` starts the three brokers. Startup is selective, but `make down` removes containers across the project.
 
-Airflow is heavy and should not complicate the basic flow.
+## EN — TD-011 Full batch refresh
 
-### Decision
-
-Keep PostgreSQL and Airflow in one `docker-compose.yml`, selecting services through Makefile commands.
-
-### Simple alternative
-
-Use separate Compose files for PostgreSQL and Airflow.
-
-### Limitation
-
-The `postgres` service must be selected explicitly so the basic flow does not also start Airflow.
-
-## EN — TD-011 Full refresh in v1.0
-
-### Context
-
-The priority is to close a clear end-to-end flow.
-
-### Decision
-
-Load `warehouse_source` with full replace.
-
-### Simple alternative
-
-Append without control.
-
-### Limitation
-
-It does not preserve history or demonstrate incremental loading.
+Each extraction contains full tables. Appending them would duplicate existing orders. The loader replaces rows in all six tables in one transaction without dropping the tables that views depend on. The warehouse retains no previous batch versions.
 
 ## EN — TD-012 Idempotent event append
 
-### Context
-
-Events are cumulative data, and replacing the whole table would remove earlier runs.
-
-### Decision
-
-Append approved silver to `warehouse_source.web_events` and use `event_id` as the primary key with `ON CONFLICT DO NOTHING`.
-
-### Simple alternative
-
-Use the same full refresh as the batch pipeline.
-
-### Limitation
-
-An existing `event_id` is treated as a replay and does not update its payload. There is no physical partitioning or historical-correction strategy.
+Replacing `web_events` on every load would erase earlier visits. The `event_id` primary key and `ON CONFLICT DO NOTHING` allow [reloading](idempotency.md) without duplicates. Resending an event with changes will not correct the stored version either.
 
 ## EN — TD-013 Local PySpark over silver
 
-### Context
-
-Identifying whether a customer has previously bought a product they view requires combining payment history with web events.
-
-### Decision
-
-Use PySpark in `local[2]` mode to read one approved batch snapshot and selected event runs from silver. This allows input selection without changing the warehouse or dbt models.
-
-### Simple alternative
-
-Calculate the summary with pandas. The `--compare-pandas` option uses this alternative to check counts on the same inputs.
-
-### Limitation
-
-The analysis runs on a single machine. Comparing with pandas requires the input data to fit in memory.
+Linking visits to earlier payments requires selecting a snapshot and specific event runs without replacing warehouse data. [PySpark](spark_local.md) reads those Parquet files in `local[2]`. `--compare-pandas` repeats the calculation in pandas and checks counts. Both run on one machine, and comparison requires all inputs to fit in memory.

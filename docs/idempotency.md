@@ -1,60 +1,35 @@
 # Idempotency / Idempotencia
 
-## ES — Objetivo
+## ES — ¿Qué ocurre si ejecuto un paso dos veces?
 
-Este documento explica qué datos se reemplazan al reejecutar el batch, qué ocurre al reprocesar un lote de eventos Kafka y en qué casos pueden aparecer duplicados.
+Si cargas 20 eventos nuevos en el warehouse y repites la carga del mismo lote, la segunda ejecución inserta **0 filas**. Si además vuelves a producir los mensajes, Kafka sí guarda otras 20 entregas. La diferencia está en qué se repite y qué identifica cada registro.
 
-La idempotencia aquí es local y limitada. No pretende ser una estrategia productiva completa.
+En RetailPulse, *idempotencia* significa obtener el mismo resultado de negocio al procesar las mismas entradas. No significa que los archivos sean idénticos: cambian los identificadores y las horas de ejecución, y cada validación deja una nueva entrada en auditoría.
 
-## ES — Principio general
+## ES — Repetir el batch
 
-Para una misma entrada y una misma `load_date`, una reejecución debe dejar un resultado equivalente, sin acumular duplicados innecesarios.
-
-La equivalencia se refiere a los datos de negocio con la misma entrada. Los IDs y timestamps técnicos de ingesta/calidad cambian entre ejecuciones y audit acumula registros, por lo que no hay identidad byte a byte ni idempotencia estricta de extremo a extremo.
-
-## ES — Fuente PostgreSQL
-
-`make seed-db` reemplaza el contenido de las tablas fuente en una transacción.
-
-Objetivo:
-
-- evitar duplicados en reejecuciones.
-- mantener datos reproducibles usando la misma seed.
-- dejar la fuente en un estado conocido.
-
-Limitación:
-
-- en un sistema real, la fuente operacional no se regeneraría dentro del pipeline.
-
-## ES — Raw y bronze
-
-Las rutas dependen de `load_date`:
+| Paso | Qué se conserva al repetirlo |
+|---|---|
+| `make seed-db` | Reemplaza los datos de las seis tablas dentro de una transacción. La misma configuración reproduce la tienda simulada. |
+| `make ingest-lake` | Con la misma `load_date`, reemplaza el CSV y el Parquet de cada tabla. El nuevo intento tiene otro `ingestion_id`. |
+| `make quality` | Una validación correcta reemplaza silver y rejected para esa fecha. `data/audit/quality_runs.parquet` conserva el historial por tabla. |
+| `make load-warehouse` | Reemplaza las filas de las seis tablas en una única transacción. Si falla, PostgreSQL revierte los cambios. No toca `web_events`. |
+| `make dbt-run` y `make dbt-test` | Reconstruyen los modelos y comprueban el resultado. Hasta entonces, los marts pueden mostrar la carga anterior. |
 
 ```text
 data/raw/postgres/<table>/load_date=YYYY-MM-DD/<table>.csv
 data/bronze/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
+data/silver/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
+data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
 ```
 
-Para una misma tabla y `load_date`, el archivo se reemplaza.
+**Ejemplo de interrupción.** Si una nueva ingesta se detiene después de escribir dos tablas, esas dos pueden tener un `ingestion_id` distinto de las otras cuatro. `REPEATABLE READ` garantiza una lectura coherente de PostgreSQL, pero no convierte las seis escrituras en una operación indivisible. Calidad detecta la mezcla y bloquea silver.
 
-Todas las tablas de una ejecución se extraen desde una única transacción
-PostgreSQL `REPEATABLE READ` de solo lectura. Los cambios concurrentes en la
-fuente no mezclan estados distintos dentro del mismo `ingestion_id`.
+Repite la ingesta completa, calidad y la carga con la misma `load_date`. Aunque veas archivos silver anteriores, el [cargador](../src/warehouse/load_silver_to_warehouse.py) comprueba la última auditoría y la procedencia de los archivos. No uses una partición de demostración para recuperar el warehouse.
 
-Objetivo:
+## ES — Reprocesar eventos o producir un lote nuevo
 
-- evitar múltiples copias del mismo snapshot lógico.
-- permitir reejecución manual.
-
-Limitación:
-
-- la escritura de todas las tablas no es transacción atómica de filesystem.
-- no hay versionado histórico por reintento dentro de una misma `load_date`.
-- no hay locking entre ejecuciones simultáneas sobre la misma `load_date`.
-
-## ES — Eventos Kafka raw y bronze
-
-Cada consumo escribe un fichero raw nuevo identificado por `run_id`. La conversión mantiene ese identificador:
+Cada consumo tiene un `run_id`. Dentro de cada `event_date`, ese identificador se conserva en las rutas:
 
 ```text
 data/raw/kafka/web_events/event_date=<date>/web_events_<run_id>.jsonl
@@ -63,66 +38,18 @@ data/silver/kafka/web_events/event_date=<date>/web_events_<run_id>.parquet
 data/rejected/kafka/web_events/event_date=<date>/web_events_<run_id>_rejected.parquet
 ```
 
-Reprocesar el mismo fichero raw reemplaza su Parquet bronze en la misma ruta, y repetir calidad reemplaza las salidas silver/rejected del mismo `run_id`. No se crean copias adicionales del mismo fichero lógico. Los IDs y timestamps técnicos cambian en cada ejecución, y `streaming_quality_runs.parquet` acumula auditoría. No hay locking entre ejecuciones simultáneas sobre el mismo fichero.
+- **Reprocesar:** usa el `EVENT_DATE` y `EVENT_RUN_ID` originales en `make bronze-events`, `make quality-events` y `make load-events-warehouse`. Las dos primeras operaciones reemplazan archivos en las mismas rutas. `streaming_quality_runs.parquet` registra cada validación.
+- **Añadir eventos:** utiliza una `EVENT_SEED` nueva. Cambiar solo `EVENT_COUNT` puede reutilizar un `event_id` con contenido distinto. Si regeneras clientes o productos con otra semilla o volumen, comienza una demo limpia: `seed-db` no borra el historial web. Revisa antes el alcance de `make reset-demo` en el [runbook](runbook.md).
 
-## ES — Silver y rejected
+### El mismo evento en dos lotes
 
-La validación lee una partición bronze y escribe:
+[Kafka](streaming.md) permite entregas repetidas. Por ejemplo, si el consumidor guarda raw y falla antes de confirmar el offset, puede volver a recibir el mensaje. Cada paso responde a una pregunta distinta:
 
-```text
-data/silver/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
-data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
-```
-
-Para la misma `load_date`, las salidas por tabla se reemplazan.
-
-Objetivo:
-
-- mantener una sola versión aprobada y rechazada por partición.
-- evitar duplicados por reejecución.
-
-Limitación:
-
-- los archivos silver/rejected no conservan versiones anteriores de la misma partición.
-
-## ES — Audit
-
-`data/audit/quality_runs.parquet` acumula una fila por tabla y ejecución de calidad.
-
-Esto no es estrictamente idempotente, porque una reejecución añade nuevas filas de auditoría. Es intencional: la auditoría debe conservar evidencia de cada ejecución.
-
-Objetivo:
-
-- preservar historial de validaciones.
-- comparar conteos entre ejecuciones.
-- ver si una reejecución cambió resultados.
-
-Limitación:
-
-- no hay control de concurrencia sobre el archivo local de audit.
-
-## ES — Warehouse
-
-La carga a `warehouse_source` usa full refresh / replace.
-
-Objetivo:
-
-- evitar duplicados en tablas warehouse.
-- hacer que el estado final dependa de la última carga silver.
-- simplificar la v1.0.
-
-Limitación:
-
-- no conserva histórico de snapshots.
-- no demuestra incrementalidad.
-
-Los eventos streaming sí usan append incremental. Antes de cargar un `run_id`, el loader exige la última auditoría aprobada y verifica que silver pertenece a la ingesta bronze actual. `warehouse_source.web_events.event_id` es clave primaria; `ON CONFLICT DO NOTHING` hace que repetir el mismo evento no cambie el recuento. Un `event_id` ya existente se considera replay y no actualiza su payload.
-
-El reproceso reutiliza el fichero y el `run_id` existentes; no vuelve a publicar el lote. Un lote nuevo usa una `EVENT_SEED` no utilizada. Reutilizar la misma seed con otro `EVENT_COUNT` no forma parte del contrato reproducible porque puede generar un mismo `event_id` con contenido distinto.
-
-Esta idempotencia presupone el mismo dataset sintético. No cubre regenerar clientes o productos con otra seed o volumen mientras se conserva `web_events`: en ese caso, los IDs históricos podrían desaparecer o representar otras entidades y debe iniciarse una demo limpia.
-
-La demo limpia se inicia explícitamente con `make reset-demo`; `seed-db` no elimina el histórico streaming de forma implícita.
+| Paso | Qué ocurre con un `event_id` repetido |
+|---|---|
+| Calidad | Si valida ambas copias juntas, rechaza las dos. Sin `EVENT_RUN_ID` se procesan todos los archivos de la fecha y puede cambiar un silver anterior. |
+| Warehouse | Solo carga silver aprobado y vigente. `ON CONFLICT DO NOTHING` conserva el primer evento insertado, incluso si el contenido nuevo es diferente. |
+| Spark | Al combinar lotes aprobados, cuenta una sola vez las copias idénticas. Si cambia el contenido de negocio del mismo ID, no publica el resumen. |
 
 ## ES — Análisis local con PySpark
 
@@ -130,100 +57,42 @@ La ruta del resumen depende de la fecha batch y del conjunto de lotes de eventos
 
 Por ejemplo, analizar el lote A y después A+B genera **dos resúmenes**. No deben sumarse: ambos incluyen A. Para obtener el total de los dos lotes, se utiliza el resultado de A+B.
 
-## ES — dbt
+## ES — Ejecuciones simultáneas
 
-dbt reconstruye staging y marts desde `warehouse_source`.
-
-Objetivo:
-
-- que los marts reflejen el estado actual del warehouse.
-- permitir reejecutar `dbt run` y `dbt test`.
-
-Limitación:
-
-- no se usan modelos incrementales en v1.0.
-
-## ES — Airflow
-
-El DAG coordina los mismos comandos manuales y comparte `load_date` entre ingesta, calidad y warehouse.
-
-Objetivo:
-
-- evitar mezclar particiones de distintas fechas.
-- mantener trazabilidad por task.
-
-Limitación:
-
-- Airflow limita el DAG a una ejecución activa y reintenta cada tarea una vez
-  tras dos minutos, pero no implementa locks externos por partición,
-  SLA/alertas ni una estrategia productiva de reintentos y recuperación.
-
-## ES — Reglas prácticas
-
-- Usar la misma `load_date` desde ingesta hasta warehouse.
-- No cargar warehouse desde particiones demo salvo para pruebas controladas.
-- Ejecutar `dbt run` después de `load-warehouse`.
-- Para eventos, conservar `event_date` y `run_id` desde bronze hasta `load-events-warehouse`.
-- Revisar audit si se repite una validación.
-- No interpretar audit acumulado como tabla deduplicada de estado final.
+El [DAG](orchestration.md) comparte la fecha entre las tareas y admite una ejecución activa. Esto no bloquea los comandos manuales. Evita escribir a la vez en la misma partición o en la auditoría local: no hay bloqueo entre procesos ni versiones por intento.
 
 ---
 
-## EN — Objective
+## EN — What if I run a step twice?
 
-This document explains which data is replaced when the batch pipeline runs again, what happens when a Kafka event batch is reprocessed and when duplicates can occur.
+Load 20 new events into the warehouse and repeat the same load: the second run inserts **0 rows**. Produce the messages again and Kafka stores another 20 deliveries. The outcome depends on which step you repeat and how it identifies records.
 
-Idempotency here is local and limited. It is not a full production strategy.
+In RetailPulse, *idempotency* means processing the same inputs produces the same business result. The files need not be identical: run IDs and timestamps change, and each validation adds an audit entry.
 
-## EN — General principle
+## EN — Repeating the batch
 
-For the same input and the same `load_date`, a rerun should leave an equivalent result without accumulating unnecessary duplicates.
-
-Equivalence refers to business data for the same input. Ingestion/quality IDs and timestamps change between runs and audit accumulates records, so there is no byte-for-byte identity or strict end-to-end idempotency.
-
-## EN — PostgreSQL source
-
-`make seed-db` replaces the contents of source tables in a transaction.
-
-Goal:
-
-- avoid duplicates on reruns.
-- keep data reproducible with the same seed.
-- leave the source in a known state.
-
-Limitation:
-
-- in a real system, the operational source would not be regenerated inside the pipeline.
-
-## EN — Raw and bronze
-
-Paths depend on `load_date`:
+| Step | What happens on a rerun |
+|---|---|
+| `make seed-db` | Replaces the data in all six tables in one transaction. The same configuration reproduces the simulated store. |
+| `make ingest-lake` | For the same `load_date`, replaces each table's CSV and Parquet files. The attempt gets a new `ingestion_id`. |
+| `make quality` | Successful validation replaces silver and rejected for that date. `data/audit/quality_runs.parquet` keeps the history by table. |
+| `make load-warehouse` | Replaces rows in all six tables in one transaction. PostgreSQL rolls back on failure. It leaves `web_events` untouched. |
+| `make dbt-run` and `make dbt-test` | Rebuild and check the models. Until then, marts may show the previous load. |
 
 ```text
 data/raw/postgres/<table>/load_date=YYYY-MM-DD/<table>.csv
 data/bronze/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
+data/silver/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
+data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
 ```
 
-For the same table and `load_date`, the file is replaced.
+**Interrupted ingestion.** If a new extraction stops after writing two tables, they may have a different `ingestion_id` from the other four. `REPEATABLE READ` guarantees a consistent PostgreSQL read, but does not make the six file writes atomic. Quality detects the mismatch and blocks silver publication.
 
-All tables in one run are extracted through a single read-only PostgreSQL
-`REPEATABLE READ` transaction. Concurrent source changes cannot mix different
-states under the same `ingestion_id`.
+Repeat the full extraction, validation and load with the same `load_date`. Old silver files may still be visible, but the [loader](../src/warehouse/load_silver_to_warehouse.py) checks the latest audit and file provenance. Do not recover the warehouse from a demo partition.
 
-Goal:
+## EN — Reprocessing events or producing a new batch
 
-- avoid multiple copies of the same logical snapshot.
-- allow manual reruns.
-
-Limitation:
-
-- writing all tables is not an atomic filesystem transaction.
-- there is no historical versioning by retry inside the same `load_date`.
-- there is no locking between simultaneous runs for the same `load_date`.
-
-## EN — Kafka raw and bronze events
-
-Each consumer run writes a new raw file identified by `run_id`. Conversion keeps that identifier:
+Each consumer run has a `run_id`. Within each `event_date`, the paths preserve that ID:
 
 ```text
 data/raw/kafka/web_events/event_date=<date>/web_events_<run_id>.jsonl
@@ -232,66 +101,18 @@ data/silver/kafka/web_events/event_date=<date>/web_events_<run_id>.parquet
 data/rejected/kafka/web_events/event_date=<date>/web_events_<run_id>_rejected.parquet
 ```
 
-Reprocessing the same raw file replaces its bronze Parquet at the same path, and repeating quality replaces silver/rejected outputs for the same `run_id`. No extra copies of the same logical file are created. Technical IDs and timestamps change on every run, while `streaming_quality_runs.parquet` accumulates audit history. There is no locking between concurrent runs on the same file.
+- **Reprocess:** pass the original `EVENT_DATE` and `EVENT_RUN_ID` to `make bronze-events`, `make quality-events` and `make load-events-warehouse`. The first two operations replace files at the same paths. `streaming_quality_runs.parquet` records each validation.
+- **Add events:** choose a new `EVENT_SEED`. Changing only `EVENT_COUNT` can reuse an `event_id` with different content. If you regenerate customers or products with a different seed or volume, start a clean demo: `seed-db` does not clear web history. Review what `make reset-demo` removes in the [runbook](runbook.md) first.
 
-## EN — Silver and rejected
+### The same event in two runs
 
-Validation reads a bronze partition and writes:
+[Kafka](streaming.md) allows redelivery. For example, if the consumer writes raw and fails before committing the offset, it may receive the message again. Each stage answers a different question:
 
-```text
-data/silver/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
-data/rejected/postgres/<table>/load_date=YYYY-MM-DD/<table>_rejected.parquet
-```
-
-For the same `load_date`, table outputs are replaced.
-
-Goal:
-
-- keep one approved and rejected version per partition.
-- avoid duplicates caused by reruns.
-
-Limitation:
-
-- silver/rejected files do not keep previous versions of the same partition.
-
-## EN — Audit
-
-`data/audit/quality_runs.parquet` appends one row per table and quality execution.
-
-This is not strictly idempotent because a rerun adds new audit rows. That is intentional: audit should preserve evidence of every execution.
-
-Goal:
-
-- preserve validation history.
-- compare row counts between runs.
-- see whether a rerun changed results.
-
-Limitation:
-
-- no concurrency control over the local audit file.
-
-## EN — Warehouse
-
-Loading into `warehouse_source` uses full refresh / replace.
-
-Goal:
-
-- avoid duplicates in warehouse tables.
-- make final state depend on the latest silver load.
-- simplify v1.0.
-
-Limitation:
-
-- no snapshot history.
-- no incremental loading.
-
-Streaming events do use incremental append. Before loading a `run_id`, the loader requires the latest approved audit record and verifies that silver belongs to the current bronze ingestion. `warehouse_source.web_events.event_id` is the primary key; `ON CONFLICT DO NOTHING` means replaying the same event does not change row counts. An existing `event_id` is treated as a replay and does not update its payload.
-
-Reprocessing reuses the existing file and `run_id`; it does not publish the batch again. A new batch uses an unused `EVENT_SEED`. Reusing the same seed with another `EVENT_COUNT` is outside the reproducibility contract because it can generate the same `event_id` with different content.
-
-This idempotency assumes the same synthetic dataset. It does not cover regenerating customers or products with another seed or volume while preserving `web_events`: historical IDs could disappear or represent different entities, so a clean demo is required.
-
-Start that clean demo explicitly with `make reset-demo`; `seed-db` does not implicitly delete streaming history.
+| Stage | What happens to a repeated `event_id` |
+|---|---|
+| Quality | Validating both copies together rejects both. Without `EVENT_RUN_ID`, all files for the date are processed, potentially changing earlier silver results. |
+| Warehouse | Only current, approved silver is loaded. `ON CONFLICT DO NOTHING` keeps the first event inserted, even if the new payload differs. |
+| Spark | When combining approved runs, identical copies count once. Conflicting business data for an ID stops publication. |
 
 ## EN — Local PySpark analysis
 
@@ -299,39 +120,6 @@ The summary path depends on the batch date and the selected event runs, regardle
 
 For example, analyzing A and then A+B produces **two summaries**. Do not add them together: both include A. Use the A+B result for the combined count.
 
-## EN — dbt
+## EN — Concurrent runs
 
-dbt rebuilds staging and marts from `warehouse_source`.
-
-Goal:
-
-- keep marts aligned with the current warehouse state.
-- allow rerunning `dbt run` and `dbt test`.
-
-Limitation:
-
-- no incremental dbt models in v1.0.
-
-## EN — Airflow
-
-The DAG coordinates the same manual commands and shares `load_date` across ingestion, quality and warehouse.
-
-Goal:
-
-- avoid mixing partitions from different dates.
-- keep task-level traceability.
-
-Limitation:
-
-- Airflow limits the DAG to one active run and retries each task once after two
-  minutes, but it does not implement external partition locks, SLAs/alerts, or
-  a production retry and recovery strategy.
-
-## EN — Practical rules
-
-- Use the same `load_date` from ingestion to warehouse.
-- Do not load warehouse from demo partitions except for controlled tests.
-- Run `dbt run` after `load-warehouse`.
-- For events, keep the same `event_date` and `run_id` from bronze through `load-events-warehouse`.
-- Review audit if validation is repeated.
-- Do not interpret appended audit as a deduplicated final-state table.
+The [DAG](orchestration.md) shares the date across tasks and allows one active run. This does not block manual commands. Avoid concurrent writes to the same partition or local audit file: there is no cross-process locking or per-attempt versioning.

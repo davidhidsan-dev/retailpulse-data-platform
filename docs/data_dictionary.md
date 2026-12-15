@@ -1,79 +1,77 @@
 # Data Dictionary / Diccionario de Datos
 
-## ES — Objetivo
-
-Este diccionario describe las entidades, los campos de negocio y las columnas técnicas de los flujos batch y streaming de RetailPulse.
-
-El proyecto usa datos sintéticos, por lo que las descripciones explican el contrato técnico y analítico del pipeline, no una fuente comercial real.
-
 ## ES — Tablas fuente
+
+Estas seis tablas pasan de PostgreSQL al lake, al warehouse y a las vistas de staging de dbt. La última columna indica el tipo en el [esquema de origen](../sql/source_schema.sql), no el tipo inferido al abrir un CSV. Todos los campos de estas tablas son obligatorios. Las claves y relaciones se detallan en el [modelo fuente](source_model.md).
 
 ### `customers`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `customer_id` | Identificador técnico del cliente. | source / lake / warehouse / dbt |
-| `first_name` | Nombre sintético del cliente. | source / lake / warehouse / dbt |
-| `last_name` | Apellido sintético del cliente. | source / lake / warehouse / dbt |
-| `email` | Email sintético único del cliente. | source / lake / warehouse / dbt |
-| `country` | País asociado al cliente. | source / lake / warehouse / dbt |
-| `city` | Ciudad asociada al cliente. | source / lake / warehouse / dbt |
-| `synthetic_behavior_segment` | Etiqueta sintética usada por el generador para simular patrones. No es un segmento real de negocio. | source / lake / warehouse / dbt |
-| `created_at` | Fecha de creación del cliente. | source / lake / warehouse / dbt |
+| `customer_id` | Identificador técnico del cliente. | `INTEGER` |
+| `first_name` | Nombre sintético del cliente. | `VARCHAR(100)` |
+| `last_name` | Apellido sintético del cliente. | `VARCHAR(100)` |
+| `email` | Email sintético único del cliente. | `VARCHAR(255)` |
+| `country` | País asociado al cliente. | `VARCHAR(100)` |
+| `city` | Ciudad asociada al cliente. | `VARCHAR(100)` |
+| `synthetic_behavior_segment` | Etiqueta sintética usada por el generador para simular patrones. No es un segmento real de negocio. | `VARCHAR(20)` |
+| `created_at` | Fecha de creación del cliente. | `TIMESTAMPTZ` |
 
 ### `products`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `product_id` | Identificador técnico del producto. | source / lake / warehouse / dbt |
-| `sku` | Identificador comercial único del producto. | source / lake / warehouse / dbt |
-| `product_name` | Nombre sintético del producto. | source / lake / warehouse / dbt |
-| `category` | Categoría del producto. | source / lake / warehouse / dbt |
-| `unit_price` | Precio vigente del producto en el catálogo sintético. | source / lake / warehouse / dbt |
-| `created_at` | Fecha de creación del producto. | source / lake / warehouse / dbt |
+| `product_id` | Identificador técnico del producto. | `INTEGER` |
+| `sku` | Identificador comercial único del producto. | `VARCHAR(50)` |
+| `product_name` | Nombre sintético del producto. | `VARCHAR(255)` |
+| `category` | Categoría del producto. | `VARCHAR(100)` |
+| `unit_price` | Precio vigente del producto en el catálogo sintético. | `NUMERIC(12, 2)` |
+| `created_at` | Fecha de creación del producto. | `TIMESTAMPTZ` |
 
 ### `inventory`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `product_id` | Producto al que pertenece el registro de inventario. | source / lake / warehouse / dbt |
-| `stock_quantity` | Unidades disponibles. | source / lake / warehouse / dbt |
-| `reorder_level` | Umbral de reposición. | source / lake / warehouse / dbt |
-| `updated_at` | Fecha de actualización del inventario. | source / lake / warehouse / dbt |
+| `product_id` | Producto al que pertenece el registro de inventario. | `INTEGER` |
+| `stock_quantity` | Unidades disponibles. | `INTEGER` |
+| `reorder_level` | Umbral de reposición. | `INTEGER` |
+| `updated_at` | Fecha de actualización del inventario. | `TIMESTAMPTZ` |
 
 ### `orders`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `order_id` | Identificador técnico del pedido. | source / lake / warehouse / dbt |
-| `customer_id` | Cliente asociado al pedido. | source / lake / warehouse / dbt |
-| `order_date` | Fecha del pedido. | source / lake / warehouse / dbt |
-| `order_status` | Estado del pedido. Valores esperados: `completed`, `cancelled`, `refunded`, `pending`. | source / lake / warehouse / dbt |
-| `country` | País asociado al pedido. | source / lake / warehouse / dbt |
+| `order_id` | Identificador técnico del pedido. | `INTEGER` |
+| `customer_id` | Cliente asociado al pedido. | `INTEGER` |
+| `order_date` | Fecha del pedido. | `TIMESTAMPTZ` |
+| `order_status` | Estado del pedido. Valores esperados: `completed`, `cancelled`, `refunded`, `pending`. | `VARCHAR(20)` |
+| `country` | País asociado al pedido. | `VARCHAR(100)` |
 
 ### `order_items`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `order_item_id` | Identificador técnico de la línea de pedido. | source / lake / warehouse / dbt |
-| `order_id` | Pedido al que pertenece la línea. | source / lake / warehouse / dbt |
-| `product_id` | Producto vendido en la línea. | source / lake / warehouse / dbt |
-| `quantity` | Número de unidades vendidas. | source / lake / warehouse / dbt |
-| `unit_price` | Precio unitario aplicado a la línea. | source / lake / warehouse / dbt |
-| `line_total` | Total de línea, calculado como `quantity * unit_price`. | source / lake / warehouse / dbt |
+| `order_item_id` | Identificador técnico de la línea de pedido. | `INTEGER` |
+| `order_id` | Pedido al que pertenece la línea. | `INTEGER` |
+| `product_id` | Producto vendido en la línea. | `INTEGER` |
+| `quantity` | Número de unidades vendidas. | `INTEGER` |
+| `unit_price` | Precio unitario aplicado a la línea. | `NUMERIC(12, 2)` |
+| `line_total` | Total de línea, calculado como `quantity * unit_price`. | `NUMERIC(14, 2)` |
 
 ### `payments`
 
-| Campo | Descripción | Capa |
+| Campo | Descripción | Tipo SQL de origen |
 |---|---|---|
-| `payment_id` | Identificador técnico del pago. | source / lake / warehouse / dbt |
-| `order_id` | Pedido asociado al pago. | source / lake / warehouse / dbt |
-| `payment_method` | Método de pago. Valores esperados: `credit_card`, `paypal`, `bank_transfer`, `gift_card`. | source / lake / warehouse / dbt |
-| `payment_status` | Estado del pago. Valores esperados: `paid`, `failed`, `refunded`, `pending`. | source / lake / warehouse / dbt |
-| `payment_amount` | Importe del pago. | source / lake / warehouse / dbt |
-| `payment_date` | Fecha del pago. | source / lake / warehouse / dbt |
+| `payment_id` | Identificador técnico del pago. | `INTEGER` |
+| `order_id` | Pedido asociado al pago. | `INTEGER` |
+| `payment_method` | Método de pago. Valores esperados: `credit_card`, `paypal`, `bank_transfer`, `gift_card`. | `VARCHAR(30)` |
+| `payment_status` | Estado del pago. Valores esperados: `paid`, `failed`, `refunded`, `pending`. | `VARCHAR(20)` |
+| `payment_amount` | Importe del pago. | `NUMERIC(14, 2)` |
+| `payment_date` | Fecha del pago. | `TIMESTAMPTZ` |
 
 ## ES — Eventos web Kafka
+
+En raw, el JSON separa `payload` (evento) y `kafka` (transporte). Bronze los convierte en columnas: `payload.event_id` pasa a `event_id` y `kafka.offset` a `kafka_offset`. La columna «Capa» señala dónde se conserva la información, aunque cambie su representación. En dbt se refiere a staging; cada mart selecciona sus propios campos.
 
 | Campo | Descripción | Capa |
 |---|---|---|
@@ -101,7 +99,7 @@ El proyecto usa datos sintéticos, por lo que las descripciones explican el cont
 | `ingested_at` | Timestamp UTC de ingesta. |
 | `source_system` | Sistema origen: `postgres` o `kafka`. |
 | `source_table` | Nombre de la tabla fuente original. |
-| `source_file` | Fichero raw de procedencia; se usa en bronze Kafka. |
+| `source_file` | Nombre del JSONL de origen. Se conserva desde bronze hasta staging y `fact_web_events`. |
 
 ## ES — Columnas técnicas de silver
 
@@ -143,7 +141,14 @@ data/audit/quality_runs.parquet
 | `rejection_rate` | Proporción de filas rechazadas sobre las filas de entrada, entre `0` y `1`. |
 | `status` | `passed`, `warning` o `failed`. |
 
-La calidad de eventos utiliza `data/audit/streaming_quality_runs.parquet`. Conserva los mismos conteos y añade `event_date`, `run_id`, `ingestion_id` y `error_message` para identificar cada fichero Kafka validado.
+En `data/audit/streaming_quality_runs.parquet`, la unidad es un archivo por ejecución. Se mantienen los campos de calidad, sistema, recuentos, tasa y estado. En lugar de `load_date` y `table_name` se usan:
+
+| Campo | Descripción |
+|---|---|
+| `event_date`, `run_id` | Día UTC del evento y lote de consumo. Identifican el archivo. |
+| `source_table` | `web_events`. |
+| `ingestion_id` | Conversión de raw a bronze. No es el identificador de consumo. |
+| `error_message` | Error de validación del archivo, si lo hay. Los motivos por fila están en `rejection_reason`. |
 
 ## ES — Marts dbt
 
@@ -173,84 +178,82 @@ El metadato Parquet `retailpulse.inputs` contiene la ruta, `quality_run_id`, `in
 
 ## ES — Nota sobre tipos
 
-Los modelos `stg_*` de dbt aplican casts explícitos para definir el contrato analítico. Los IDs técnicos son enteros positivos compatibles con PostgreSQL `INTEGER`; los importes son numéricos, los timestamps están tipados y los campos descriptivos son texto.
+Los modelos `stg_*` de dbt aplican casts explícitos para definir el contrato analítico. Los IDs relacionales son enteros positivos compatibles con PostgreSQL `INTEGER`; `event_id` y `session_id` son texto; los importes son numéricos, los timestamps están tipados y los campos descriptivos son texto.
 
 ---
 
-## EN — Objective
-
-This dictionary describes the entities, business fields and technical columns in the RetailPulse batch and streaming pipelines.
-
-The project uses synthetic data, so descriptions explain the technical and analytical contract of the pipeline, not a real commercial source.
-
 ## EN — Source tables
+
+These six tables flow from PostgreSQL through the lake and warehouse to dbt staging views. The last column gives the type in the [source schema](../sql/source_schema.sql), not the type inferred from CSV. All fields in these tables are required. See the [source model](source_model.md) for keys and relationships.
 
 ### `customers`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `customer_id` | Technical customer identifier. | source / lake / warehouse / dbt |
-| `first_name` | Synthetic customer first name. | source / lake / warehouse / dbt |
-| `last_name` | Synthetic customer last name. | source / lake / warehouse / dbt |
-| `email` | Unique synthetic customer email. | source / lake / warehouse / dbt |
-| `country` | Customer country. | source / lake / warehouse / dbt |
-| `city` | Customer city. | source / lake / warehouse / dbt |
-| `synthetic_behavior_segment` | Synthetic generator label used to simulate patterns. It is not a real business segment. | source / lake / warehouse / dbt |
-| `created_at` | Customer creation date. | source / lake / warehouse / dbt |
+| `customer_id` | Technical customer identifier. | `INTEGER` |
+| `first_name` | Synthetic customer first name. | `VARCHAR(100)` |
+| `last_name` | Synthetic customer last name. | `VARCHAR(100)` |
+| `email` | Unique synthetic customer email. | `VARCHAR(255)` |
+| `country` | Customer country. | `VARCHAR(100)` |
+| `city` | Customer city. | `VARCHAR(100)` |
+| `synthetic_behavior_segment` | Synthetic generator label used to simulate patterns. It is not a real business segment. | `VARCHAR(20)` |
+| `created_at` | Customer creation date. | `TIMESTAMPTZ` |
 
 ### `products`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `product_id` | Technical product identifier. | source / lake / warehouse / dbt |
-| `sku` | Unique commercial product identifier. | source / lake / warehouse / dbt |
-| `product_name` | Synthetic product name. | source / lake / warehouse / dbt |
-| `category` | Product category. | source / lake / warehouse / dbt |
-| `unit_price` | Current product price in the synthetic catalog. | source / lake / warehouse / dbt |
-| `created_at` | Product creation date. | source / lake / warehouse / dbt |
+| `product_id` | Technical product identifier. | `INTEGER` |
+| `sku` | Unique commercial product identifier. | `VARCHAR(50)` |
+| `product_name` | Synthetic product name. | `VARCHAR(255)` |
+| `category` | Product category. | `VARCHAR(100)` |
+| `unit_price` | Current product price in the synthetic catalog. | `NUMERIC(12, 2)` |
+| `created_at` | Product creation date. | `TIMESTAMPTZ` |
 
 ### `inventory`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `product_id` | Product linked to the inventory record. | source / lake / warehouse / dbt |
-| `stock_quantity` | Available units. | source / lake / warehouse / dbt |
-| `reorder_level` | Reorder threshold. | source / lake / warehouse / dbt |
-| `updated_at` | Inventory update date. | source / lake / warehouse / dbt |
+| `product_id` | Product linked to the inventory record. | `INTEGER` |
+| `stock_quantity` | Available units. | `INTEGER` |
+| `reorder_level` | Reorder threshold. | `INTEGER` |
+| `updated_at` | Inventory update date. | `TIMESTAMPTZ` |
 
 ### `orders`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `order_id` | Technical order identifier. | source / lake / warehouse / dbt |
-| `customer_id` | Customer linked to the order. | source / lake / warehouse / dbt |
-| `order_date` | Order date. | source / lake / warehouse / dbt |
-| `order_status` | Order status. Expected values: `completed`, `cancelled`, `refunded`, `pending`. | source / lake / warehouse / dbt |
-| `country` | Order country. | source / lake / warehouse / dbt |
+| `order_id` | Technical order identifier. | `INTEGER` |
+| `customer_id` | Customer linked to the order. | `INTEGER` |
+| `order_date` | Order date. | `TIMESTAMPTZ` |
+| `order_status` | Order status. Expected values: `completed`, `cancelled`, `refunded`, `pending`. | `VARCHAR(20)` |
+| `country` | Order country. | `VARCHAR(100)` |
 
 ### `order_items`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `order_item_id` | Technical order-line identifier. | source / lake / warehouse / dbt |
-| `order_id` | Parent order. | source / lake / warehouse / dbt |
-| `product_id` | Product sold in the line. | source / lake / warehouse / dbt |
-| `quantity` | Number of units sold. | source / lake / warehouse / dbt |
-| `unit_price` | Unit price applied to the line. | source / lake / warehouse / dbt |
-| `line_total` | Line total, calculated as `quantity * unit_price`. | source / lake / warehouse / dbt |
+| `order_item_id` | Technical order-line identifier. | `INTEGER` |
+| `order_id` | Parent order. | `INTEGER` |
+| `product_id` | Product sold in the line. | `INTEGER` |
+| `quantity` | Number of units sold. | `INTEGER` |
+| `unit_price` | Unit price applied to the line. | `NUMERIC(12, 2)` |
+| `line_total` | Line total, calculated as `quantity * unit_price`. | `NUMERIC(14, 2)` |
 
 ### `payments`
 
-| Field | Description | Layer |
+| Field | Description | Source SQL type |
 |---|---|---|
-| `payment_id` | Technical payment identifier. | source / lake / warehouse / dbt |
-| `order_id` | Order linked to the payment. | source / lake / warehouse / dbt |
-| `payment_method` | Payment method. Expected values: `credit_card`, `paypal`, `bank_transfer`, `gift_card`. | source / lake / warehouse / dbt |
-| `payment_status` | Payment status. Expected values: `paid`, `failed`, `refunded`, `pending`. | source / lake / warehouse / dbt |
-| `payment_amount` | Payment amount. | source / lake / warehouse / dbt |
-| `payment_date` | Payment date. | source / lake / warehouse / dbt |
+| `payment_id` | Technical payment identifier. | `INTEGER` |
+| `order_id` | Order linked to the payment. | `INTEGER` |
+| `payment_method` | Payment method. Expected values: `credit_card`, `paypal`, `bank_transfer`, `gift_card`. | `VARCHAR(30)` |
+| `payment_status` | Payment status. Expected values: `paid`, `failed`, `refunded`, `pending`. | `VARCHAR(20)` |
+| `payment_amount` | Payment amount. | `NUMERIC(14, 2)` |
+| `payment_date` | Payment date. | `TIMESTAMPTZ` |
 
 ## EN — Kafka web events
+
+Raw JSON separates `payload` (event) from `kafka` (transport). Bronze flattens them: `payload.event_id` becomes `event_id` and `kafka.offset` becomes `kafka_offset`. The layer column tracks information even when its representation changes. For dbt it refers to staging; individual marts select their own fields.
 
 | Field | Description | Layer |
 |---|---|---|
@@ -278,7 +281,7 @@ The project uses synthetic data, so descriptions explain the technical and analy
 | `ingested_at` | UTC ingestion timestamp. |
 | `source_system` | Source system: `postgres` or `kafka`. |
 | `source_table` | Original source table name. |
-| `source_file` | Originating raw file; used by Kafka bronze. |
+| `source_file` | Source JSONL filename. Retained from bronze through staging and in `fact_web_events`. |
 
 ## EN — Silver technical columns
 
@@ -320,7 +323,14 @@ data/audit/quality_runs.parquet
 | `rejection_rate` | Proportion of rejected rows over input rows, between `0` and `1`. |
 | `status` | `passed`, `warning` or `failed`. |
 
-Event quality uses `data/audit/streaming_quality_runs.parquet`. It keeps the same counts and adds `event_date`, `run_id`, `ingestion_id` and `error_message` to identify each validated Kafka file.
+In `data/audit/streaming_quality_runs.parquet` the unit is one file per validation run. Quality fields, source system, counts, rate and status remain. Instead of `load_date` and `table_name`, the file uses:
+
+| Field | Description |
+|---|---|
+| `event_date`, `run_id` | UTC event day and consumer run. Together they identify the file. |
+| `source_table` | `web_events`. |
+| `ingestion_id` | Raw-to-bronze conversion, distinct from the consumer run. |
+| `error_message` | File validation error, if any. Row-level reasons are in `rejection_reason`. |
 
 ## EN — dbt marts
 
@@ -350,4 +360,4 @@ The Parquet metadata key `retailpulse.inputs` lists each input path, `quality_ru
 
 ## EN — Type note
 
-dbt `stg_*` models apply explicit casts to define the analytical contract. Technical IDs are positive PostgreSQL-compatible integers; amounts are numeric, timestamps are typed and descriptive fields are text.
+dbt `stg_*` models apply explicit casts to define the analytical contract. Relational IDs are positive PostgreSQL-compatible integers; `event_id` and `session_id` are text; amounts are numeric, timestamps are typed and descriptive fields are text.

@@ -1,42 +1,12 @@
 # Orchestration / Orquestación
 
-## ES — Objetivo
+## ES — ¿Hasta dónde llegó el batch?
 
-Airflow coordina el pipeline batch completo de RetailPulse y permite observar el estado, duración y logs de cada paso desde una interfaz local.
+Si falla la validación, ¿se ha llegado a cargar el warehouse? En el [DAG de RetailPulse](../dags/retailpulse_batch_pipeline.py) cada tarea espera a que termine correctamente la anterior. Airflow muestra el estado, la duración y los logs de cada paso. Si `validate_bronze_quality` falla, se reintenta una vez tras dos minutos. Si vuelve a fallar, no se ejecutan la carga ni dbt.
 
-La implementación está pensada para desarrollo y demostración, no para producción.
+El DAG `retailpulse_batch_pipeline` llama a los mismos comandos Python y dbt del flujo manual. No incluye las reglas de negocio. La producción y el consumo de eventos Kafka y el análisis con Spark se ejecutan por separado.
 
-## ES — Principio clave
-
-Airflow no contiene transformaciones ni reglas de negocio.
-
-Cada task llama a una interfaz CLI existente. La lógica sigue viviendo en:
-
-- Python para generación, ingesta, calidad y carga.
-- dbt para modelado analítico y tests.
-- PostgreSQL como fuente y warehouse local.
-
-## ES — DAG
-
-DAG:
-
-```text
-retailpulse_batch_pipeline
-```
-
-Orden:
-
-```text
-init_source_schema
-  >> seed_source_data
-  >> ingest_postgres_to_lake
-  >> validate_bronze_quality
-  >> load_silver_to_warehouse
-  >> dbt_run
-  >> dbt_test
-```
-
-## ES — Tasks
+## ES — Las siete tareas, en orden
 
 | Task | Responsabilidad |
 |---|---|
@@ -50,13 +20,13 @@ init_source_schema
 
 ## ES — Fecha de carga
 
-Las tasks particionadas comparten la misma `load_date`.
+La ingesta, la validación y la carga comparten `load_date`. Así, si la primera tarea empieza antes de medianoche y la última termina al día siguiente, las tres siguen usando la misma partición.
 
 Puede pasarse al lanzar el DAG:
 
 ```json
 {
-  "load_date": "YYYY-MM-DD"
+  "load_date": "2026-01-01"
 }
 ```
 
@@ -84,19 +54,13 @@ Detener:
 make airflow-down
 ```
 
-Este comando detiene también PostgreSQL en el Compose combinado y conserva los volúmenes.
+**Este comando elimina todos los contenedores del proyecto**, incluidos los de Kafka y sus mensajes. Los volúmenes de PostgreSQL y Airflow se conservan.
 
-## ES — Docker
+## ES — Qué se ejecuta dentro de Docker
 
-PostgreSQL y Airflow se definen en un único `docker-compose.yml`. Los comandos seleccionan qué servicios se levantan.
+`make up` inicia solo PostgreSQL. `make airflow-up` también construye e inicia Airflow. Los dos comandos usan el mismo [Compose](../docker-compose.yml). El contenedor ve el repositorio montado en `/opt/airflow/retailpulse`: los archivos que genera aparecen también en tu equipo.
 
-Motivos:
-
-- `make up` levanta solo PostgreSQL para el flujo manual.
-- `make airflow-up` construye y levanta PostgreSQL y Airflow.
-- las dependencias de Python de Airflow permanecen aisladas en su imagen.
-
-La imagen mantiene dos entornos Python separados. El entorno base ejecuta Airflow y aplica las actualizaciones de seguridad fijadas en `requirements-airflow-base.txt`; el entorno `/home/airflow/.retailpulse-venv` contiene las dependencias del pipeline. CI audita ambos entornos de forma independiente. Los providers de Google y Snowflake preinstalados se retiran porque este DAG no los utiliza.
+La [imagen](../Dockerfile.airflow) separa las dependencias de Airflow de las del pipeline. El entorno base aplica las versiones de `requirements-airflow-base.txt` y prescinde de los proveedores de Google y Snowflake, que el DAG no usa. Las tareas usan el entorno de `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audita los paquetes instalados de Airflow y, por separado, las dependencias declaradas en `requirements.txt`.
 
 ## ES — Ejecución sin Airflow
 
@@ -113,55 +77,19 @@ make dbt-run
 make dbt-test
 ```
 
-## ES — Limitaciones
+## ES — Límites de la ejecución local
 
-- Airflow es local/dev.
-- DAG manual y lineal.
-- Sin backfills avanzados.
-- Sin alertas externas.
-- Sin SLA.
-- Sin gestión productiva de secretos.
-- El seeding forma parte de la demo; en una fuente real viviría fuera del DAG.
+El DAG es manual y lineal. No recupera automáticamente fechas anteriores y admite una sola ejecución activa. Esta restricción no impide que alguien lance el batch desde la terminal. La regeneración de la fuente forma parte de la demo; en una tienda real la aplicación crearía los pedidos. No se configuran alertas externas, plazos de servicio (SLA) ni gestión de secretos de producción.
 
 ---
 
-## EN — Objective
+## EN — How far did the batch get?
 
-Airflow coordinates the full RetailPulse batch pipeline and makes step status, duration and logs observable from a local interface.
+If validation fails, has the warehouse already been loaded? In the [RetailPulse DAG](../dags/retailpulse_batch_pipeline.py), each task waits for the previous one to succeed. Airflow shows the status, duration and logs of each step. If `validate_bronze_quality` fails, it retries once after two minutes. If it fails again, neither the load nor dbt runs.
 
-The implementation is intended for development and demonstration, not production.
+The `retailpulse_batch_pipeline` DAG calls the same Python and dbt commands as the manual workflow. Business rules stay outside the DAG. Kafka production and consumption and Spark analysis run separately.
 
-## EN — Key principle
-
-Airflow does not contain transformations or business rules.
-
-Each task calls an existing CLI interface. Logic remains in:
-
-- Python for generation, ingestion, quality and loading.
-- dbt for analytical modeling and tests.
-- PostgreSQL as source and local warehouse.
-
-## EN — DAG
-
-DAG:
-
-```text
-retailpulse_batch_pipeline
-```
-
-Order:
-
-```text
-init_source_schema
-  >> seed_source_data
-  >> ingest_postgres_to_lake
-  >> validate_bronze_quality
-  >> load_silver_to_warehouse
-  >> dbt_run
-  >> dbt_test
-```
-
-## EN — Tasks
+## EN — The seven tasks in order
 
 | Task | Responsibility |
 |---|---|
@@ -175,13 +103,11 @@ init_source_schema
 
 ## EN — Load date
 
-Partitioned tasks share the same `load_date`.
-
-It can be passed when triggering the DAG:
+Ingestion, validation and loading share `load_date`. Even if the run crosses midnight, all three use the same partition. You can set the date when triggering the DAG:
 
 ```json
 {
-  "load_date": "YYYY-MM-DD"
+  "load_date": "2026-01-01"
 }
 ```
 
@@ -209,19 +135,13 @@ Stop:
 make airflow-down
 ```
 
-This command also stops PostgreSQL in the combined Compose project and preserves volumes.
+**This removes all project containers**, including Kafka brokers and their messages. PostgreSQL and Airflow volumes are preserved.
 
-## EN — Docker
+## EN — What runs inside Docker
 
-PostgreSQL and Airflow are defined in a single `docker-compose.yml`. Commands select which services are started.
+`make up` starts PostgreSQL alone. `make airflow-up` also builds and starts Airflow. Both use the same [Compose file](../docker-compose.yml). The container mounts the repository at `/opt/airflow/retailpulse`, so generated files also appear on your machine.
 
-Reasons:
-
-- `make up` starts only PostgreSQL for the manual flow.
-- `make airflow-up` builds and starts PostgreSQL and Airflow.
-- Airflow's Python dependencies remain isolated in its image.
-
-The image keeps two separate Python environments. The base environment runs Airflow and applies the security updates pinned in `requirements-airflow-base.txt`; `/home/airflow/.retailpulse-venv` contains the pipeline dependencies. CI audits both environments independently. The preinstalled Google and Snowflake providers are removed because this DAG does not use them.
+The [image](../Dockerfile.airflow) separates Airflow dependencies from pipeline dependencies. The base environment applies the versions in `requirements-airflow-base.txt` and removes the unused Google and Snowflake providers. Tasks use the environment installed from `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audits installed Airflow packages and, separately, dependencies declared in `requirements.txt`.
 
 ## EN — Execution without Airflow
 
@@ -238,12 +158,6 @@ make dbt-run
 make dbt-test
 ```
 
-## EN — Limitations
+## EN — Limits of local execution
 
-- Airflow is local/dev.
-- Manual and linear DAG.
-- No advanced backfills.
-- No external alerts.
-- No SLA.
-- No production secret management.
-- Seeding is part of the demo; with a real source it would live outside the DAG.
+The DAG is manual and linear. It does not automatically catch up on past dates and allows one active run. This does not prevent someone from running the batch in a terminal. Regenerating the source is part of the demo; in a real store, the application would create the orders. External alerts, service-level agreements (SLAs) and production secret management are not configured.

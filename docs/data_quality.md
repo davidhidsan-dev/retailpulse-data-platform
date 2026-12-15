@@ -1,44 +1,16 @@
 # Data Quality / Calidad de Datos
 
-## ES — Objetivo
+## ES — ¿Qué ocurre si falla una línea del pedido?
 
-La capa de calidad valida snapshots bronze antes de que puedan alimentar modelos analíticos.
+El [pedido 105](source_model.md) contiene dos líneas de 20 € y 10 € y un pago de 30 €. Si la segunda línea apunta a un producto inexistente, eliminar solo esa línea dejaría una venta de 20 € con un pago de 30 €.
 
-El proceso separa registros válidos e inválidos:
+[La validación batch](../src/quality/validate_bronze.py) descarta el pedido completo del análisis. Acaban en `rejected` la cabecera, las dos líneas y el pago: **cuatro filas en tres tablas**. La línea incorrecta conserva el motivo inicial y el del rechazo del pedido. El cliente y el producto válido no se rechazan por este error.
 
-```text
-bronze
-  ├── silver
-  ├── rejected
-  └── audit
-```
+## ES — Antes de validar filas: ¿es la misma extracción?
 
-## ES — Bronze, silver y rejected
+Bronze se conserva intacta. Cada tabla debe incluir `ingestion_id`, `ingested_at`, `source_system` y `source_table`. En las tablas no vacías se exige una fecha de ingesta válida, sistema `postgres`, nombre de tabla correcto y un único identificador de ingesta de texto no vacío, común a todas. Si la procedencia no es fiable, se bloquea la publicación completa, no solo una fila.
 
-- `bronze`: datos ingeridos desde PostgreSQL con metadatos de ingesta.
-- `silver`: registros que superan todas las reglas de calidad.
-- `rejected`: registros inválidos con motivo de rechazo.
-- `audit`: resumen de ejecución por tabla.
-
-Silver y rejected no modifican los archivos bronze originales.
-
-## ES — Contrato técnico de bronze
-
-Cada tabla bronze debe incluir `ingestion_id`, `ingested_at`, `source_system` y
-`source_table`. La validación exige un único `ingestion_id` de texto no vacío,
-un `ingested_at` válido, `source_system="postgres"` y un `source_table` que
-coincida con la tabla procesada. Las seis tablas no vacías de una partición
-deben compartir el mismo `ingestion_id`.
-
-La ausencia o incoherencia de estos metadatos bloquea toda la publicación de
-silver porque impide demostrar la procedencia del snapshot. En cambio, los
-errores propios de un registro se conservan en rejected: los IDs deben poder
-representarse como enteros positivos y las fechas no admiten números
-arbitrarios interpretados como timestamps.
-
-Los IDs técnicos deben ser enteros reales entre `1` y `2147483647`. Valores
-textuales como `"01"` o `"1.0"` se rechazan; los códigos que necesitan conservar
-formato se almacenan como texto, como ocurre con `sku`.
+Los errores de contenido sí se atribuyen a registros concretos. Los [controles de tipos](../src/quality/rules.py) exigen IDs enteros entre `1` y `2147483647` (PostgreSQL `INTEGER` positivo). Se rechazan `"01"`, `"1.0"`, el decimal `1.0` y los booleanos. Los códigos como `sku` conservan su formato textual. Las fechas no admiten números arbitrarios interpretados como marcas de tiempo.
 
 ## ES — Reglas por tabla
 
@@ -46,14 +18,14 @@ formato se almacenan como texto, como ocurre con `sku`.
 |---|---|
 | `customers` | `customer_id` entero positivo, presente y único; nombre, apellido y ciudad presentes; email presente, válido y único; país no vacío; fecha válida; segmento sintético permitido. |
 | `products` | `product_id` entero positivo, presente y único; `sku` presente y único; SKU, nombre y categoría no vacíos; fecha válida; precio positivo y finito. |
-| `inventory` | `product_id` entero positivo, presente y único; stock y reorder level enteros, no negativos y finitos; fecha de actualización válida. |
+| `inventory` | `product_id` entero positivo, presente y único; stock y umbral de reposición enteros, no negativos y finitos; fecha de actualización válida. |
 | `orders` | `order_id` y `customer_id` enteros positivos y presentes; `order_id` único; fecha válida; país no vacío; estado permitido. |
 | `order_items` | IDs enteros positivos y presentes; `order_item_id` único; cantidad entera positiva; precio positivo y finito; total de línea consistente y finito. |
 | `payments` | `payment_id` y `order_id` enteros positivos y presentes; `payment_id` único; un pago por pedido; método y estado permitidos; importe no negativo y finito; fecha válida; importe y estado coherentes con el pedido. |
 
 ## ES — Validaciones referenciales
 
-El proceso comprueba:
+Una clave foránea conecta una fila con otra tabla. Por ejemplo, cada `customer_id` de `orders` debe identificar a un cliente aceptado. Se comprueban estas relaciones:
 
 - `orders.customer_id` contra `customers.customer_id`.
 - `inventory.product_id` contra `products.product_id`.
@@ -104,51 +76,20 @@ Rejected añade además:
 
 Si una fila incumple varias reglas, los motivos se concatenan con `; `.
 
-## ES — Auditoría
+## ES — ¿Se publica silver?
 
-`quality_runs.parquet` contiene una fila por tabla y ejecución con:
+Tras aplicar la regla de pedido completo, se revisan **todas** las tablas antes de escribir silver. La [auditoría](data_dictionary.md) registra el resultado por tabla y ejecución. La tasa de rechazo es `rejected_rows / input_rows` (0 si no hay entradas).
 
-- `quality_run_id`
-- `quality_checked_at`
-- `load_date`
-- `source_system`
-- `table_name`
-- `input_rows`
-- `valid_rows`
-- `rejected_rows`
-- `rejection_rate`
-- `status`
+| Ejemplo en una tabla batch | Estado con los límites por defecto | Consecuencia |
+|---|---|---|
+| 100 válidas, 0 rechazadas | `passed` | La tabla supera los controles. |
+| 90 válidas, 10 rechazadas | `warning` | Se acepta exactamente el 10 %. Solo pasan las 90 válidas si las demás tablas también superan los controles. |
+| 89 válidas, 11 rechazadas | `failed` | Se supera el límite y se bloquea toda la publicación. |
+| Ninguna válida, incluso con bronze vacía | `failed` | La tabla sin datos válidos bloquea la carga. |
 
-Estados:
+Si falla un control de publicación, se registra la tabla que lo bloqueó y se conservan sus rechazos para diagnóstico. Puede quedar un silver anterior: el warehouse y Spark comprueban la última auditoría, no solo la existencia del archivo.
 
-- `passed`: no hay rejected.
-- `warning`: hay rejected.
-- `failed`: error de validación, una tabla sin filas válidas o demasiados rechazos.
-
-## ES — Publicación de silver
-
-Antes de validar filas se comprueba el contrato técnico completo de bronze. Una
-tabla con metadatos ausentes, nulos o incoherentes se marca como `failed` y no
-publica silver. Cada tabla no vacía debe tener un solo `ingestion_id`, compartido
-por todas las tablas de la partición. Así, una ingesta interrumpida que mezcle
-snapshots de dos intentos también bloquea la publicación.
-
-La validación se detiene si alguna tabla no produce filas válidas, incluso si bronze
-estaba vacía. Comprueba todas las tablas antes de publicar archivos silver y
-registra `failed` en audit para la tabla que bloqueó la ejecución. Conserva sus
-registros rechazados para diagnóstico.
-
-También bloquea la publicación cuando más del 10 % de una tabla se rechaza. El
-límite se puede ajustar entre 0 y 1 con `--max-rejection-rate`; debe responder a
-una decisión de negocio antes de cambiarse.
-
-Los controles de tabla vacía y tasa de rechazo se calculan después de aplicar la
-política de pedido completo, antes de escribir ningún archivo silver.
-
-Las opciones `--allow-empty` y `--max-rejection-rate 1` permiten omitir ambos
-controles en demostraciones controladas. `make quality-demo` las utiliza porque
-un dataset pequeño puede tener una única fila por tabla y rechazarla
-deliberadamente.
+`--max-rejection-rate` admite valores entre 0 y 1. Cambiarlo implica decidir cuánta pérdida se acepta. La demo usa `--allow-empty --max-rejection-rate 1` porque puede invalidar la única fila de una tabla pequeña. No desactiva las reglas por registro.
 
 ## ES — Ejecución
 
@@ -159,9 +100,7 @@ python -m src.quality.validate_bronze --load-date YYYY-MM-DD
 
 ## ES — Modo demo
 
-La fuente sintética normal suele producir cero rejected porque está generada de forma consistente. Eso significa que la fuente pasó las reglas.
-
-Para demostrar rejected records:
+Cero rechazos es un resultado normal: los datos sintéticos cumplen las reglas. Para comprobar cómo se detectan los errores sin alterar la fuente, elige una fecha con las seis tablas bronze y reserva la partición de destino (por defecto, `2099-01-01`) para la demo.
 
 ```bash
 make quality-demo SOURCE_LOAD_DATE=YYYY-MM-DD
@@ -177,76 +116,37 @@ Anomalías demo:
 | `customers` | email inválido |
 | `products` | precio negativo |
 | `inventory` | stock negativo |
-| `orders` | FK de cliente inexistente |
+| `orders` | `customer_id` que no existe en `customers` |
 | `order_items` | total de línea inconsistente |
 | `payments` | estado de pago no permitido |
 
-## ES — Calidad de eventos Kafka
+## ES — Qué cambia para los eventos Kafka
 
-La v2.0 valida conjuntamente los ficheros `data/bronze/kafka/web_events` seleccionados y conserva salidas por `event_date` y `run_id`. Comprueba el contrato del evento, timestamps UTC, dominio de `event_type`, IDs, coherencia entre `session_id` y `kafka_key`, `event_id` único entre ficheros y posición topic-partition-offset única dentro de cada `run_id`.
+[Calidad de eventos](../src/streaming/validate_web_events.py) valida juntos los archivos seleccionados de una fecha y separa los resultados por `run_id`. Comprueba UUID, fechas UTC, fecha de la partición, tipo de evento, IDs y correspondencia entre `session_id` y `kafka_key`. Un `event_id` repetido en esa selección invalida todas sus copias. La posición (topic, partición, offset) debe ser única **dentro de cada lote**.
 
-Los eventos válidos se publican en `data/silver/kafka/web_events`; los inválidos pasan a `data/rejected/kafka/web_events` con `rejection_reason`. `data/audit/streaming_quality_runs.parquet` registra una fila por fichero y ejecución. Esta validación aún no contrasta clientes y productos con una snapshot relacional de referencia.
+Un evento legible con `product_id=-5` llega a `rejected`, no a la [DLQ](streaming.md). Calidad valida el tipo y el rango del ID. Comprobar si existe en una carga concreta corresponde a [Spark](spark_local.md) o a las pruebas de relaciones de [dbt](warehouse_model.md).
 
-`make quality-events-demo` crea un `run_id` separado con cinco errores controlados para demostrar rejected records. No modifica el bronze normal ni debe utilizarse como dataset base.
+No se aplica el límite batch del 10 %. Un archivo bronze no vacío con todos sus eventos rechazados puede producir un silver vacío y estado `warning`. La auditoría por archivo queda en `data/audit/streaming_quality_runs.parquet`.
 
-## ES — Por qué rejected no entra a marts
+**Demo:** `make quality-events-demo EVENT_DATE=2026-01-01 EVENT_RUN_ID=ID_ORIGEN` requiere al menos cinco filas. Con seis eventos válidos de partida, la copia en `data/demo/` produce **una fila válida y cinco rechazadas**: un tipo desconocido, un producto negativo, una fecha de otro día y dos filas que comparten posición. No se altera el lote original. Los rechazos de ambos flujos se conservan para diagnóstico, fuera del análisis.
 
-Rejected conserva datos conocidos como inválidos. Si se cargaran al modelo analítico, podrían contaminar ventas, inventario, relaciones y métricas.
+## ES — Qué no mide la validación
 
-Por eso:
-
-```text
-silver   -> warehouse_source -> dbt -> marts
-rejected -> diagnóstico / auditoría / reproceso
-```
-
-## ES — Limitaciones
-
-- Reglas deterministas y locales.
-- No mide frescura con SLA.
-- Audit es archivo local, no sistema productivo de observabilidad.
-- No hay flujo automático de corrección/reproceso de rejected.
+Una carga con cero rechazos cumple las reglas, aunque llegue tarde. La auditoría local no envía alertas ni evalúa plazos de entrega (SLA). Para recuperar una fila rechazada hay que corregir la causa y [reprocesar los datos](idempotency.md).
 
 ---
 
-## EN — Objective
+## EN — What if one order line fails?
 
-The quality layer validates bronze snapshots before they can feed analytical models.
+[Order 105](source_model.md) contains €20 and €10 lines and a €30 payment. If the second line references an unknown product, removing just that line would leave a €20 sale against a €30 payment.
 
-The process separates valid and invalid records:
+[Batch validation](../src/quality/validate_bronze.py) excludes the whole order from analysis. The header, both lines and the payment go to `rejected`: **four rows across three tables**. The invalid line retains its original reason and the reason for rejecting the order. The customer and valid product are unaffected.
 
-```text
-bronze
-  ├── silver
-  ├── rejected
-  └── audit
-```
+## EN — Before checking rows: is this one extraction?
 
-## EN — Bronze, silver and rejected
+Bronze remains unchanged. Each table needs `ingestion_id`, `ingested_at`, `source_system` and `source_table`. Nonempty tables must have a valid ingestion timestamp, system `postgres`, the correct table name and one nonempty text ingestion ID shared across tables. Unreliable provenance blocks the entire publication rather than a single row.
 
-- `bronze`: data ingested from PostgreSQL with ingestion metadata.
-- `silver`: records that pass all quality rules.
-- `rejected`: invalid records with rejection reasons.
-- `audit`: run summary by table.
-
-Silver and rejected do not modify the original bronze files.
-
-## EN — Bronze technical contract
-
-Every bronze table must include `ingestion_id`, `ingested_at`, `source_system`
-and `source_table`. Validation requires one non-empty string `ingestion_id`, a
-valid `ingested_at`, `source_system="postgres"`, and a `source_table` matching
-the table being processed. All non-empty tables in a partition must share the
-same `ingestion_id`.
-
-Missing or inconsistent metadata blocks the complete silver publication because
-the snapshot provenance cannot be trusted. Record-level errors are instead
-preserved in rejected: IDs must represent positive integers, and date fields do
-not accept arbitrary numbers interpreted as timestamps.
-
-Technical IDs must be actual integers between `1` and `2147483647`. Text values
-such as `"01"` or `"1.0"` are rejected; codes that must preserve formatting are
-stored as text, as with `sku`.
+Content errors apply to individual records. [Type checks](../src/quality/rules.py) require integer IDs from `1` to `2147483647` (positive PostgreSQL `INTEGER`). Text such as `"01"` or `"1.0"`, the floating-point value `1.0` and booleans are rejected. Codes such as `sku` retain their text format. Arbitrary numbers are not interpreted as dates.
 
 ## EN — Rules by table
 
@@ -261,7 +161,7 @@ stored as text, as with `sku`.
 
 ## EN — Referential checks
 
-The process checks:
+A foreign key links a row to another table. For example, each `customer_id` in `orders` must identify an accepted customer. The following relationships are checked:
 
 - `orders.customer_id` against `customers.customer_id`.
 - `inventory.product_id` against `products.product_id`.
@@ -312,50 +212,20 @@ Rejected also adds:
 
 If a row fails several rules, reasons are joined with `; `.
 
-## EN — Audit
+## EN — Can silver be published?
 
-`quality_runs.parquet` contains one row per table and run with:
+After applying the complete-order rule, the validator checks **all** tables before writing silver. The [audit](data_dictionary.md) records the outcome per table and run. The rejection rate is `rejected_rows / input_rows` (0 for empty input).
 
-- `quality_run_id`
-- `quality_checked_at`
-- `load_date`
-- `source_system`
-- `table_name`
-- `input_rows`
-- `valid_rows`
-- `rejected_rows`
-- `rejection_rate`
-- `status`
+| Example for one batch table | Default status | Consequence |
+|---|---|---|
+| 100 valid, 0 rejected | `passed` | The table passes. |
+| 90 valid, 10 rejected | `warning` | Exactly 10% is allowed. Only the 90 valid rows pass if the other tables also meet their checks. |
+| 89 valid, 11 rejected | `failed` | The rate exceeds the limit, blocking the entire publication. |
+| No valid rows, even with empty bronze | `failed` | The table with no valid rows blocks the load. |
 
-Statuses:
+If a publication check fails, the audit identifies the blocking table and its rejects remain available for diagnosis. Earlier silver files may still exist: the warehouse loader and Spark check the latest audit, not just file existence.
 
-- `passed`: no rejected rows.
-- `warning`: rejected rows exist.
-- `failed`: validation error, a table with no valid rows or too many rejected rows.
-
-## EN — Silver publication
-
-Before validating rows, the complete bronze technical contract is checked. A
-table with missing, null or inconsistent metadata is marked as `failed` and does
-not publish silver. Every non-empty table must have one `ingestion_id`, shared by
-all tables in the partition. This also stops a partial ingestion from mixing
-snapshots from different attempts.
-
-Validation stops when any table has no valid rows, including an empty bronze
-input. It checks every table before publishing silver files and records `failed`
-for the table that blocked the run. Its rejected records remain available for
-diagnosis.
-
-It also blocks publication when more than 10% of a table is rejected. The limit
-can be adjusted between 0 and 1 with `--max-rejection-rate`; changing it should
-follow an explicit business decision.
-
-The empty-table and rejection-rate checks run after the complete-order policy
-and before any silver file is written.
-
-The `--allow-empty` and `--max-rejection-rate 1` options bypass both checks for
-controlled demonstrations. `make quality-demo` uses them because a small
-dataset can have just one row per table and deliberately reject it.
+`--max-rejection-rate` accepts values from 0 to 1. Changing it means deciding how much data loss is acceptable. The demo uses `--allow-empty --max-rejection-rate 1` because it may invalidate a small table's only row. Row-level rules still apply.
 
 ## EN — Execution
 
@@ -366,9 +236,7 @@ python -m src.quality.validate_bronze --load-date YYYY-MM-DD
 
 ## EN — Demo mode
 
-The normal synthetic source usually produces zero rejected records because it is generated consistently. That means the source passed the rules.
-
-To demonstrate rejected records:
+Zero rejects is normal: the generated data passed the rules. To test failures without changing the source, choose a date with all six bronze tables and reserve the target partition (default `2099-01-01`) for the demo.
 
 ```bash
 make quality-demo SOURCE_LOAD_DATE=YYYY-MM-DD
@@ -388,28 +256,16 @@ Demo anomalies:
 | `order_items` | inconsistent line total |
 | `payments` | unsupported payment status |
 
-## EN — Kafka event quality
+## EN — How Kafka event checks differ
 
-v2.0 validates the selected `data/bronze/kafka/web_events` files together and preserves outputs by `event_date` and `run_id`. It checks the event contract, UTC timestamps, the `event_type` domain, IDs, consistency between `session_id` and `kafka_key`, unique `event_id` values across files and a unique topic-partition-offset position within each `run_id`.
+[Event quality](../src/streaming/validate_web_events.py) validates selected files for one date together and splits results by `run_id`. It checks UUIDs, UTC timestamps, partition date, event type, IDs and agreement between `session_id` and `kafka_key`. Duplicate `event_id` values invalidate all copies in that selection. A Kafka position (topic, partition, offset) must be unique **within each run**.
 
-Valid events are published to `data/silver/kafka/web_events`; invalid events move to `data/rejected/kafka/web_events` with `rejection_reason`. `data/audit/streaming_quality_runs.parquet` records one row per file and execution. This validation does not yet compare customers and products with a relational reference snapshot.
+A readable event with `product_id=-5` goes to `rejected`, not the [DLQ](streaming.md). Quality checks the ID's type and range. [Spark](spark_local.md) or [dbt relationship tests](warehouse_model.md) check whether the ID exists in a specific dataset.
 
-`make quality-events-demo` creates a separate `run_id` with five controlled errors to demonstrate rejected records. It does not modify normal bronze and must not be used as a base dataset.
+The 10% batch limit does not apply. If all rows in a nonempty bronze file fail, quality can produce an empty silver file with status `warning`. File-level audits go to `data/audit/streaming_quality_runs.parquet`.
 
-## EN — Why rejected does not enter marts
+**Demo:** `make quality-events-demo EVENT_DATE=2026-01-01 EVENT_RUN_ID=SOURCE_ID` requires at least five rows. Starting from six valid events, the copy under `data/demo/` yields **one valid row and five rejects**: an unknown type, a negative product ID, a date on another day and two records sharing a position. The original run is unchanged. Both pipelines keep rejects for diagnosis, outside the analysis.
 
-Rejected contains data known to be invalid. Loading it into the analytical model could contaminate sales, inventory, relationships and metrics.
+## EN — What validation does not measure
 
-Therefore:
-
-```text
-silver   -> warehouse_source -> dbt -> marts
-rejected -> diagnosis / audit / reprocessing
-```
-
-## EN — Limitations
-
-- Deterministic local rules.
-- No freshness SLA.
-- Audit is a local file, not production observability.
-- No automatic correction/reprocessing flow for rejected records.
+A load with zero rejected rows meets the rules even if it arrives late. The local audit does not send alerts or check delivery deadlines (SLAs). Recovering a rejected row requires correcting the cause and [reprocessing the data](idempotency.md).

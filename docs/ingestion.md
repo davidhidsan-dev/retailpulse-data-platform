@@ -1,65 +1,24 @@
-# Ingestion / Ingesta
+# Ingesta de PostgreSQL / PostgreSQL ingestion
 
-## ES — Objetivo
+## ES — Cómo evitar que un pago aparezca sin su pedido
 
-La ingesta extrae snapshots completos de las seis tablas operacionales de PostgreSQL y los persiste en el data lake local.
+La extracción lee las seis [tablas de la tienda](source_model.md) una tras otra. ¿Qué pasa si otra conexión confirma el pedido 105 y su pago después de leer `orders`, pero antes de leer `payments`? Si cada consulta viera los últimos cambios, la copia podría incluir el pago sin incluir el pedido.
 
-El objetivo de esta capa es separar la extracción de la fuente del resto del pipeline y dejar evidencia reproducible de cada carga.
+[La ingesta](../src/ingest/postgres_to_lake.py) usa una sola conexión de SQLAlchemy y una transacción para leer las tablas completas con pandas. Hay dos garantías distintas:
 
-## ES — Entrada
+- **Solo lectura** impide que la propia ingesta modifique la fuente. Otras conexiones sí pueden escribir.
+- **`REPEATABLE READ`** mantiene la misma vista de los datos (*snapshot*) desde la primera consulta. En el ejemplo, la extracción actual no ve ni el pedido ni el pago. La siguiente puede ver ambos.
 
-Fuente PostgreSQL:
+Los seis DataFrames deben caber en memoria. Una vez leídos, se cierra la transacción y se escriben los archivos. Así PostgreSQL no tiene que mantener la misma vista durante la escritura en disco.
 
-- `customers`
-- `products`
-- `inventory`
-- `orders`
-- `order_items`
-- `payments`
+## ES — Dos archivos a partir de la misma lectura
 
-## ES — Snapshot coherente de lectura
+| Capa | Ejemplo para pedidos | Uso |
+|---|---|---|
+| raw | `data/raw/postgres/orders/load_date=2026-01-01/orders.csv` | Inspeccionar las columnas de origen sin índice de pandas ni metadatos adicionales. |
+| bronze | `data/bronze/postgres/orders/load_date=2026-01-01/orders.parquet` | Conservar tipos y metadatos para [validar la carga](data_quality.md). |
 
-Las seis tablas se leen con una única conexión PostgreSQL dentro de una
-transacción de solo lectura con aislamiento `REPEATABLE READ`. PostgreSQL fija
-una vista estable de la base de datos al comenzar las consultas, por lo que un
-cambio confirmado por otra conexión durante la extracción no aparece a mitad de
-la misma ingesta.
-
-Los DataFrames se extraen dentro de la transacción y los archivos raw/bronze se
-escriben después de cerrarla. Así se reduce el tiempo durante el que PostgreSQL
-debe conservar el snapshot. El `ingestion_id` compartido identifica por tanto
-tablas obtenidas desde la misma vista de la fuente.
-
-## ES — Salidas
-
-Raw:
-
-```text
-data/raw/postgres/<table>/load_date=YYYY-MM-DD/<table>.csv
-```
-
-Bronze:
-
-```text
-data/bronze/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
-```
-
-## ES — Raw
-
-Raw guarda una copia fiel de cada tabla fuente en CSV.
-
-Características:
-
-- sin índice de pandas.
-- sin columnas técnicas añadidas.
-- fácil de inspeccionar manualmente.
-- útil como evidencia de lo extraído.
-
-Raw no debe contener transformaciones de negocio.
-
-## ES — Bronze
-
-Bronze guarda la misma información en Parquet y añade metadatos técnicos:
+El batch no vuelve a leer el CSV para construir bronze. Ambas salidas parten del mismo DataFrame. Esto evita inferir de nuevo tipos como fechas y números a partir de texto. A diferencia del [flujo Kafka](streaming.md), aquí raw no es una entrada de la conversión.
 
 | Columna | Descripción |
 |---|---|
@@ -68,114 +27,42 @@ Bronze guarda la misma información en Parquet y añade metadatos técnicos:
 | `source_system` | sistema fuente, `postgres` |
 | `source_table` | tabla fuente original |
 
-Bronze es la entrada de la validación de calidad, pero todavía no se considera dato aprobado para analítica.
+## ES — Ejecutar y repetir una carga
 
-## ES — Fecha de carga
-
-La partición `load_date` representa la fecha lógica de la carga.
-
-Puede indicarse explícitamente:
-
-```bash
-python -m src.ingest.postgres_to_lake --load-date YYYY-MM-DD
-```
-
-Si se omite, se usa la fecha UTC actual.
-
-## ES — Ejecución
-
-Con Make:
+Con PostgreSQL ya poblado, elige **uno** de estos comandos. Make y Python ofrecen la misma operación, con fecha UTC actual por defecto o con una fecha explícita:
 
 ```bash
 make ingest-lake
-```
-
-Con Python:
-
-```bash
+make ingest-lake LOAD_DATE=2026-01-01
 python -m src.ingest.postgres_to_lake
-python -m src.ingest.postgres_to_lake --load-date YYYY-MM-DD
+python -m src.ingest.postgres_to_lake --load-date 2026-01-01
 ```
 
-## ES — Decisiones
+`load_date` elige la carpeta de destino. No filtra los pedidos del día ni recupera el estado histórico de PostgreSQL. Repetir una fecha vuelve a extraer las seis tablas, reemplaza sus archivos y genera otro `ingestion_id`. Después hay que repetir calidad.
 
-- CSV se usa en raw por legibilidad.
-- Parquet se usa en bronze por eficiencia, compresión y preservación de tipos.
-- La extracción es full snapshot en v1.0.
-- Las tablas comparten una transacción `REPEATABLE READ` de solo lectura.
-- No se aplica limpieza fuerte en esta capa.
-- La calidad se aplica después, en la transición bronze → silver/rejected.
-
-## ES — Limitaciones
-
-- No hay ingesta incremental.
-- Reejecutar la misma `load_date` reemplaza archivos.
-- La escritura de las seis tablas no es una transacción atómica de filesystem.
-- El data lake es local, sin catálogo ni almacenamiento cloud.
-- No hay locking entre dos ejecuciones que escriban simultáneamente la misma
-  `load_date`.
+**Límite de la garantía:** la transacción protege la lectura, no la escritura de los doce archivos. Si se interrumpe una carga, algunas tablas pueden conservar el ID anterior. Calidad bloquea la mezcla de IDs antes de publicar silver. No hay bloqueo entre procesos que escriban la misma fecha ni ingesta incremental. Véase [reejecuciones](idempotency.md).
 
 ---
 
-## EN — Objective
+## EN — Keeping an order and its payment together
 
-Ingestion extracts full snapshots from the six PostgreSQL operational tables and stores them in the local data lake.
+Extraction reads the six [store tables](source_model.md) in sequence. What if another connection commits order 105 and its payment after ingestion reads `orders` but before it reads `payments`? If every query saw the most recent changes, the copy could contain the payment without its order.
 
-The goal of this layer is to separate source extraction from the rest of the pipeline and keep reproducible evidence of each load.
+[Ingestion](../src/ingest/postgres_to_lake.py) reads all six tables into pandas using one SQLAlchemy connection and one transaction. Two settings serve different purposes:
 
-## EN — Input
+- **Read-only** prevents ingestion itself from changing the source. Other connections can still write.
+- **`REPEATABLE READ`** keeps a consistent view of the data (a *snapshot*) from the first query. In this example the current extraction sees neither record. The next one can see both.
 
-PostgreSQL source:
+All six DataFrames must fit in memory. Ingestion closes the transaction before writing files, so PostgreSQL does not have to maintain the snapshot during disk writes.
 
-- `customers`
-- `products`
-- `inventory`
-- `orders`
-- `order_items`
-- `payments`
+## EN — Two files from one read
 
-## EN — Consistent read snapshot
+| Layer | Example for orders | Purpose |
+|---|---|---|
+| raw | `data/raw/postgres/orders/load_date=2026-01-01/orders.csv` | Inspect source columns without a pandas index or extra metadata. |
+| bronze | `data/bronze/postgres/orders/load_date=2026-01-01/orders.parquet` | Preserve types and metadata for [quality checks](data_quality.md). |
 
-All six tables are read through one PostgreSQL connection inside a read-only
-`REPEATABLE READ` transaction. PostgreSQL establishes a stable database view
-when queries begin, so a change committed by another connection during
-extraction cannot appear halfway through the same ingestion.
-
-DataFrames are extracted inside the transaction and raw/bronze files are
-written after it closes. This reduces how long PostgreSQL must retain the
-snapshot. The shared `ingestion_id` therefore identifies tables obtained from
-the same source view.
-
-## EN — Outputs
-
-Raw:
-
-```text
-data/raw/postgres/<table>/load_date=YYYY-MM-DD/<table>.csv
-```
-
-Bronze:
-
-```text
-data/bronze/postgres/<table>/load_date=YYYY-MM-DD/<table>.parquet
-```
-
-## EN — Raw
-
-Raw stores a faithful CSV copy of each source table.
-
-Characteristics:
-
-- no pandas index.
-- no added technical columns.
-- easy to inspect manually.
-- useful as evidence of what was extracted.
-
-Raw should not contain business transformations.
-
-## EN — Bronze
-
-Bronze stores the same information in Parquet and adds technical metadata:
+Batch ingestion does not read the CSV back to create bronze. Both outputs start from the same DataFrame, so dates and numbers do not have to be inferred again from text. Unlike the [Kafka flow](streaming.md), raw is not an input to this conversion.
 
 | Column | Description |
 |---|---|
@@ -184,49 +71,17 @@ Bronze stores the same information in Parquet and adds technical metadata:
 | `source_system` | source system, `postgres` |
 | `source_table` | original source table |
 
-Bronze is the input to quality validation, but it is still not approved for analytics.
+## EN — Running and repeating an extraction
 
-## EN — Load date
-
-The `load_date` partition represents the logical load date.
-
-It can be passed explicitly:
-
-```bash
-python -m src.ingest.postgres_to_lake --load-date YYYY-MM-DD
-```
-
-If omitted, the current UTC date is used.
-
-## EN — Execution
-
-With Make:
+With PostgreSQL populated, choose **one** command. Make and Python perform the same operation, using today's UTC date by default or an explicit date:
 
 ```bash
 make ingest-lake
-```
-
-With Python:
-
-```bash
+make ingest-lake LOAD_DATE=2026-01-01
 python -m src.ingest.postgres_to_lake
-python -m src.ingest.postgres_to_lake --load-date YYYY-MM-DD
+python -m src.ingest.postgres_to_lake --load-date 2026-01-01
 ```
 
-## EN — Decisions
+`load_date` selects the output directory. It does not filter orders by day or recover a past PostgreSQL state. Reusing the date extracts all six tables again, replaces their files and creates a new `ingestion_id`. Run quality again afterwards.
 
-- CSV is used in raw for readability.
-- Parquet is used in bronze for efficiency, compression and type preservation.
-- Ingestion is a full snapshot in v1.0.
-- Tables share one read-only `REPEATABLE READ` transaction.
-- No heavy cleaning is applied in this layer.
-- Quality is applied later, in the bronze → silver/rejected transition.
-
-## EN — Limitations
-
-- No incremental ingestion.
-- Rerunning the same `load_date` replaces files.
-- Writing the six tables is not an atomic filesystem transaction.
-- The data lake is local, without catalog or cloud storage.
-- There is no locking between two runs writing the same `load_date`
-  simultaneously.
+**Scope of the guarantee:** the transaction protects the read, not the twelve file writes. An interruption can leave some tables with the old ID. Quality blocks mixed IDs before publishing silver. There is no lock between writers targeting the same date and no incremental ingestion. See [reruns](idempotency.md).

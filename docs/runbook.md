@@ -1,25 +1,17 @@
 # Runbook / Guía de ejecución
 
-## ES — Objetivo
+## ES — Por dónde empezar
 
-Este documento resume cómo ejecutar RetailPulse en local, validar resultados y resolver errores comunes.
+- **Primera ejecución:** prepara el entorno, inicia PostgreSQL y completa el batch. Añade Kafka después si necesitas eventos.
+- **Ya tienes archivos raw de Kafka:** empieza en `bronze-events` con su fecha e identificador. No vuelvas a producirlos.
+- **Ya tienes ambos flujos validados:** ve al análisis con PySpark. Conserva bronze, silver y las auditorías.
+- **Quieres probar Airflow:** usa el DAG en lugar del batch manual. Ambos regeneran la fuente y escriben en las mismas rutas.
 
-## ES — Requisitos previos
-
-- Python 3.11
-- Docker Desktop o Docker Engine
-- Docker Compose v2
-- Make
-- Git
-
-Recomendado:
-
-- entorno virtual de Python.
-- PowerShell en Windows o Bash en Linux/macOS.
+Requisitos: Git, Python 3.11, Make, Docker Desktop o Docker Engine con Compose v2. Java 17 solo es necesario para PySpark.
 
 ## ES — Preparación inicial
 
-Desde la raíz del repo:
+Desde la raíz del proyecto, elige el bloque de tu terminal.
 
 Los ejemplos de creación son para la primera instalación. Si `.venv`, `.env` o `dbt/profiles.yml` ya existen, activa el entorno y conserva su configuración. `YYYY-MM-DD` es un marcador que debes sustituir por una fecha real.
 
@@ -64,6 +56,8 @@ make logs
 
 ## ES — Pipeline manual completo
 
+**Antes de ejecutar:** comprueba que `.env` apunta a una base de demostración. `make seed-db` vacía las tablas fuente con `TRUNCATE ... CASCADE` y puede afectar a otras tablas que dependan de ellas. No lo ejecutes sobre una base compartida.
+
 ```bash
 make init-db
 make seed-db
@@ -86,9 +80,23 @@ make load-warehouse LOAD_DATE=2026-09-07
 
 La carga warehouse conserva las tablas de `warehouse_source` y las vistas staging mientras reemplaza las filas en una transacción; después ejecuta `make dbt-run` y `make dbt-test` para actualizar y validar los marts.
 
+**Comprobación:** tras `dbt-test`, ejecuta esta consulta en PostgreSQL. Sustituye `analytics` si has cambiado `DBT_SCHEMA`. Con los valores por defecto y sin rechazos, espera 10.000 pedidos y al menos 10.000 líneas.
+
+```sql
+SELECT COUNT(*) AS order_lines, COUNT(DISTINCT order_id) AS orders
+FROM analytics.fact_sales;
+```
+
 ## ES — Flujo streaming hasta dbt
 
-Después de producir y consumir un lote, usa el `run_id` del fichero generado:
+Para crear el primer lote, deja PostgreSQL activo tras el batch. Verifica las variables `KAFKA_*` de `.env` y usa un topic vacío. Ejecuta `make kafka-up` y espera a que `make kafka-ps` muestre tres brokers `healthy`.
+
+```bash
+make produce-events EVENT_COUNT=20 EVENT_SEED=42
+make consume-events EVENT_COUNT=20
+```
+
+Si se han guardado 20 eventos en raw, el consumidor muestra `raw=20; dlq=0`. En el siguiente bloque sustituye `YYYY-MM-DD` por la fecha de `event_date` (por defecto, `2026-01-01`) y `<run_id>` por el identificador de `web_events_<run_id>.jsonl`, sin los signos `< >`. Para otro lote usa una semilla nueva. [Demos y diagnóstico de Kafka](streaming.md).
 
 ```bash
 make bronze-events EVENT_DATE=YYYY-MM-DD EVENT_RUN_ID=<run_id>
@@ -128,7 +136,7 @@ Usar la misma fecha evita errores de partición. Debe existir bronze antes de va
 make test
 ```
 
-Los tests son ligeros y no necesitan levantar Airflow completo.
+Las pruebas base no requieren servicios. Las integraciones son opcionales: `RUN_POSTGRES_INTEGRATION=1` solo con una **base desechable** y `RUN_KAFKA_INTEGRATION=1` con los tres brokers activos. Las [pruebas de Spark](spark_local.md) usan su entorno independiente.
 
 ## ES — Documentación dbt
 
@@ -160,13 +168,17 @@ make quality-demo SOURCE_LOAD_DATE=YYYY-MM-DD DEMO_LOAD_DATE=2099-01-02
 Resultado esperado:
 
 - se crea una partición bronze demo.
-- aparecen rejected records.
+- las filas inválidas aparecen en `rejected`.
 - `rejection_reason` explica el motivo.
-- audit muestra `warning`.
+- la auditoría muestra `warning` para las tablas con rechazos.
 
 La fecha de origen debe contener las seis tablas bronze. La demo usa `2099-01-01` por defecto y no debe cargarse como dataset analítico normal.
 
+Para probar eventos, ejecuta `make quality-events-demo EVENT_DATE=2026-01-01 EVENT_RUN_ID=<source_run_id>` con un bronze de al menos cinco filas. Comprueba los rechazos bajo `data/demo/`, no en la partición normal.
+
 ## ES — Airflow local
+
+Solo para uso local: acceso administrativo sin autenticación. El DAG regenera la fuente y admite una ejecución activa. No lo combines con una ejecución manual. Usa `Ctrl+C` para salir de los logs.
 
 ```bash
 make airflow-up
@@ -200,13 +212,19 @@ Detener:
 make airflow-down
 ```
 
-Este comando ejecuta `docker compose down`: detiene y elimina todos los contenedores del proyecto Compose, incluidos los brokers Kafka si existen. Kafka no usa volúmenes, por lo que sus mensajes se pierden al eliminar los contenedores. Los volúmenes de PostgreSQL y Airflow se conservan. Airflow es local/dev con acceso administrativo sin autenticación. El DAG admite una sola ejecución activa; otra ejecución queda en espera. El DAG regenera la fuente; no lo ejecutes a la vez que el flujo manual, porque comparten datos.
+**Atención:** `make airflow-down` también elimina los brokers Kafka y sus mensajes.
 
 ## ES — Limpieza del entorno
 
-`make clean` limpia cachés Python/pytest y conserva `data/` y los volúmenes Docker. `make down` y `make airflow-down` ejecutan el mismo `docker compose down`: conservan los volúmenes de PostgreSQL y Airflow, pero eliminan los contenedores Kafka y sus mensajes. `make kafka-down` solo detiene los brokers y conserva sus mensajes; `make kafka-reset` elimina y recrea únicamente los tres brokers para obtener un topic local vacío, sin tocar PostgreSQL ni el data lake. Los datasets locales y las bases de datos no se eliminan automáticamente.
+| Comando | Efecto |
+|---|---|
+| `make clean` | Limpia cachés Python y pytest. Conserva los datos y volúmenes. |
+| `make kafka-down` | Detiene solo los brokers. Sus contenedores conservan los mensajes. |
+| `make kafka-reset` | Elimina mensajes y offsets y recrea los tres brokers. Conserva PostgreSQL y el lake. |
+| `make down` o `make airflow-down` | Elimina todos los contenedores, incluidos los de Kafka. Conserva los volúmenes de PostgreSQL y Airflow. |
+| `make reset-demo` | Tras comprobar las rutas, elimina los contenedores **y volúmenes**, vacía `raw`, `bronze`, `silver`, `rejected`, `audit` y `demo` bajo `data/` y limpia `dbt/target` y `dbt/logs`. |
 
-Para reiniciar intencionadamente toda la demo usa `make reset-demo`. Primero valida que las rutas gestionadas pertenecen al repositorio; después elimina contenedores y volúmenes Compose, vacía las capas generadas de `data/` conservando `.gitkeep` y elimina `dbt/target` y `dbt/logs`. No elimina código, `.env`, `.venv`, documentación, perfiles dbt ni capturas.
+Reserva `reset-demo` para empezar otra simulación, por ejemplo si cambias la semilla o el número de clientes o productos. Conserva `.gitkeep`, código, configuración, entornos, documentación y capturas.
 
 El reinicio **no borra `data/analytics/`**. Un resumen de Spark puede corresponder a datos anteriores al reinicio. Antes de utilizarlo, comprueba los metadatos `retailpulse.inputs` o vuelve a ejecutar el análisis con los lotes nuevos.
 
@@ -307,9 +325,14 @@ El primer arranque construye imagen e instala dependencias. Revisar logs:
 make airflow-logs
 ```
 
-### dbt test falla por relationships
+### Falla una prueba de relaciones (`relationships`) de dbt
 
-Primero identifica el test fallido y consulta su SQL compilado bajo `dbt/target/compiled/`. Las FK de calidad se validan contra las filas padre aceptadas para silver: si un padre se rechaza, sus hijos también se rechazan en cascada. Si el test falla, revisa rejected y los conteos de los marts antes de volver a cargar una partición silver normal y coherente:
+Localiza el test en la salida de dbt y consulta su SQL en `dbt/target/compiled/`. Identifica la clave que falta y la tabla donde debería existir.
+
+- **Eventos web:** comprueba si el historial de eventos y las dimensiones pertenecen a la misma tienda. Recargar el batch no borra el historial ni corrige un evento ya almacenado.
+- **Batch:** revisa los rechazos y los recuentos de los marts. Calidad comprueba las claves foráneas contra las filas aceptadas. Si se rechaza una fila padre, sus hijas tampoco deberían aparecer en silver.
+
+Si el problema era haber cargado una fecha equivocada, vuelve a cargar la partición batch correcta y reconstruye los modelos:
 
 ```bash
 make load-warehouse LOAD_DATE=YYYY-MM-DD
@@ -317,9 +340,9 @@ make dbt-run
 make dbt-test
 ```
 
-### dbt test falla por accepted_values
+### Falla una prueba de valores permitidos (`accepted_values`) de dbt
 
-Puede haberse cargado una partición corrupta o demo. Cargar silver normal:
+Compara el valor que falló con los admitidos en [schema.yml](../dbt/models/marts/schema.yml). Si cargaste una partición batch de demostración por error, valida y carga la fecha correcta:
 
 ```bash
 python -m src.quality.validate_bronze --load-date YYYY-MM-DD
@@ -330,26 +353,18 @@ make dbt-test
 
 ---
 
-## EN — Objective
+## EN — Where to start
 
-This document summarizes how to run RetailPulse locally, validate outputs and solve common errors.
+- **First run:** set up the environment, start PostgreSQL and complete the batch. Add Kafka afterwards if you need events.
+- **Already have Kafka raw files?** Start at `bronze-events` with the file's date and run ID. Do not produce the events again.
+- **Both inputs validated?** Go to local PySpark analysis. Keep bronze, silver and audit files.
+- **Trying Airflow?** Run the DAG instead of the manual batch. Both regenerate the source and write to the same paths.
 
-## EN — Prerequisites
-
-- Python 3.11
-- Docker Desktop or Docker Engine
-- Docker Compose v2
-- Make
-- Git
-
-Recommended:
-
-- Python virtual environment.
-- PowerShell on Windows or Bash on Linux/macOS.
+Requirements: Git, Python 3.11, Make, Docker Desktop or Docker Engine with Compose v2. Only PySpark needs Java 17.
 
 ## EN — Initial setup
 
-From the repository root:
+From the project root, choose the block for your shell.
 
 Creation examples are for the first installation. If `.venv`, `.env` or `dbt/profiles.yml` already exist, activate the environment and preserve their configuration. Replace the `YYYY-MM-DD` placeholder with a real date.
 
@@ -394,6 +409,8 @@ make logs
 
 ## EN — Full manual pipeline
 
+**Before running:** check that `.env` points to a demo database. `make seed-db` clears source tables with `TRUNCATE ... CASCADE` and can affect other tables that depend on them. Do not run it against a shared database.
+
 ```bash
 make init-db
 make seed-db
@@ -416,9 +433,23 @@ make load-warehouse LOAD_DATE=2026-09-07
 
 The warehouse load preserves the `warehouse_source` tables and staging views while replacing rows in one transaction; then run `make dbt-run` and `make dbt-test` to refresh and validate the marts.
 
+**Check:** after `dbt-test`, run this query in PostgreSQL. Replace `analytics` if you changed `DBT_SCHEMA`. With default settings and no rejects, expect 10,000 orders and at least 10,000 lines.
+
+```sql
+SELECT COUNT(*) AS order_lines, COUNT(DISTINCT order_id) AS orders
+FROM analytics.fact_sales;
+```
+
 ## EN — Streaming flow through dbt
 
-After producing and consuming a batch, use the generated file's `run_id`:
+For a first batch, leave PostgreSQL running. Check `KAFKA_*` in `.env` and use an empty topic. Run `make kafka-up` and wait for `make kafka-ps` to show three healthy brokers.
+
+```bash
+make produce-events EVENT_COUNT=20 EVENT_SEED=42
+make consume-events EVENT_COUNT=20
+```
+
+If all 20 events reached raw, the consumer reports `raw=20; dlq=0`. Replace `YYYY-MM-DD` below with the `event_date` directory date (default `2026-01-01`), and replace `<run_id>` with the ID from `web_events_<run_id>.jsonl`, without angle brackets. Use a fresh seed for a new batch. [Kafka demos and troubleshooting](streaming.md).
 
 ```bash
 make bronze-events EVENT_DATE=YYYY-MM-DD EVENT_RUN_ID=<run_id>
@@ -458,7 +489,7 @@ Use the same date to avoid partition errors. Bronze must exist before validation
 make test
 ```
 
-The tests are lightweight and do not require a full Airflow deployment.
+Base tests run without services. Integrations are opt-in: set `RUN_POSTGRES_INTEGRATION=1` only for a **disposable database** and `RUN_KAFKA_INTEGRATION=1` with all three brokers running. [Spark tests](spark_local.md) use their own environment.
 
 ## EN — dbt documentation
 
@@ -492,11 +523,15 @@ Expected result:
 - a demo bronze partition is created.
 - rejected records are produced.
 - `rejection_reason` explains why.
-- audit shows `warning`.
+- the audit shows `warning` for tables with rejected rows.
 
 The source date must contain all six bronze tables. The demo defaults to `2099-01-01` and must not be loaded as the normal analytical dataset.
 
+For events, run `make quality-events-demo EVENT_DATE=2026-01-01 EVENT_RUN_ID=<source_run_id>` using a bronze file with at least five rows. Check rejects under `data/demo/`, not the regular partition.
+
 ## EN — Local Airflow
+
+Local use only: administrative access without authentication. The DAG regenerates the source and allows one active run. Do not run it alongside the manual pipeline. Use `Ctrl+C` to exit logs.
 
 ```bash
 make airflow-up
@@ -530,13 +565,19 @@ Stop:
 make airflow-down
 ```
 
-This command runs `docker compose down`: it stops and removes every container in the Compose project, including Kafka brokers when present. Kafka does not use volumes, so its messages are lost when those containers are removed. The PostgreSQL and Airflow volumes are preserved. Airflow is local/dev with administrative access without authentication. The DAG allows one active run; another run waits. The DAG regenerates the source; do not run it concurrently with the manual flow, as they share data.
+**Warning:** `make airflow-down` also removes Kafka brokers and their messages.
 
 ## EN — Environment cleanup
 
-`make clean` removes Python/pytest caches while preserving `data/` and Docker volumes. `make down` and `make airflow-down` run the same `docker compose down`: they preserve the PostgreSQL and Airflow volumes, but remove Kafka containers and their messages. `make kafka-down` only stops the brokers and preserves their messages; `make kafka-reset` removes and recreates only the three brokers to provide an empty local topic without touching PostgreSQL or the data lake. Local datasets and databases are not automatically deleted.
+| Command | Effect |
+|---|---|
+| `make clean` | Clears Python and pytest caches. Keeps data and volumes. |
+| `make kafka-down` | Stops only the brokers. Their containers retain messages. |
+| `make kafka-reset` | Removes messages and offsets and recreates the three brokers. Keeps PostgreSQL and the lake. |
+| `make down` or `make airflow-down` | Removes all containers, including Kafka. Keeps PostgreSQL and Airflow volumes. |
+| `make reset-demo` | After checking paths, removes containers **and volumes**, clears `raw`, `bronze`, `silver`, `rejected`, `audit` and `demo` under `data/`, plus `dbt/target` and `dbt/logs`. |
 
-To intentionally reset the full demo, use `make reset-demo`. It first validates that every managed path belongs to the repository; it then removes Compose containers and volumes, clears generated `data/` layers while preserving `.gitkeep`, and removes `dbt/target` and `dbt/logs`. It does not remove code, `.env`, `.venv`, documentation, dbt profiles or screenshots.
+Reserve `reset-demo` for starting a different simulation, for example after changing the seed or customer or product counts. It preserves `.gitkeep`, code, configuration, environments, documentation and screenshots.
 
 The reset **does not clear `data/analytics/`**. A Spark summary may predate the reset. Check its `retailpulse.inputs` metadata or rerun the analysis with the new inputs before using it.
 
@@ -637,9 +678,14 @@ The first startup builds the image and installs dependencies. Check logs:
 make airflow-logs
 ```
 
-### dbt test fails on relationships
+### A dbt relationships test fails
 
-First identify the failing test and inspect its compiled SQL under `dbt/target/compiled/`. Quality checks FK references against parent rows accepted for silver: when a parent is rejected, its children are rejected in cascade too. If the test fails, review rejected records and mart counts before reloading a consistent normal silver partition:
+Find the failing test in the dbt output and inspect its SQL in `dbt/target/compiled/`. Identify the missing key and the table that should contain it.
+
+- **Web events:** check whether the event history and dimensions belong to the same simulated store. Reloading the batch does not clear history or correct a stored event.
+- **Batch:** review rejected rows and mart counts. Quality checks foreign keys against accepted rows. If a parent is rejected, its children should not appear in silver either.
+
+If you loaded the wrong date, reload the correct batch partition and rebuild the models:
 
 ```bash
 make load-warehouse LOAD_DATE=YYYY-MM-DD
@@ -649,7 +695,7 @@ make dbt-test
 
 ### dbt test fails on accepted_values
 
-A corrupted or demo partition may have been loaded. Load normal silver:
+Compare the failing value with the allowed values in [schema.yml](../dbt/models/marts/schema.yml). If you loaded a demo batch partition by mistake, validate and load the correct date:
 
 ```bash
 python -m src.quality.validate_bronze --load-date YYYY-MM-DD

@@ -1,255 +1,51 @@
 # Limitations / Limitaciones
 
-## ES — Objetivo
+## ES — Cómo interpretar los resultados
 
-Este documento resume las limitaciones conocidas del pipeline batch v1.0, la vertical streaming v2.0 y el análisis local con PySpark v2.1 para evitar vender el proyecto como algo que todavía no es.
+Si el análisis de Spark clasifica una visita como `no_prior_purchase`, significa que **no encontró un pago anterior** para ese cliente y producto en la carga elegida. No demuestra que el cliente nunca haya comprado el producto. Si la visita es anónima, ni siquiera podemos hacer esa comparación.
 
-## ES — Datos sintéticos
+Los [datos sintéticos](source_model.md) permiten comprobar que el pipeline conserva relaciones, importes y eventos. Las frecuencias de compra reflejan las reglas del generador. No representan la demanda de una empresa real.
 
-Los datos son sintéticos y generados con reglas controladas.
+### Qué puede cambiar al repetir la demo
 
-Implicaciones:
+| Situación | Consecuencia |
+|---|---|
+| Extraer de nuevo la misma `load_date` | Se lee el estado actual completo. La fecha nombra una partición, no recupera el estado de la tienda en el pasado. No se capturan cambios individuales (CDC) ni se guarda una marca de progreso para extraer solo novedades. |
+| Regenerar la tienda conservando los eventos | Un ID antiguo puede desaparecer o referirse ahora a otra persona o producto. Spark detecta referencias ausentes, pero no la reutilización de un ID válido. Conviene [reiniciar la demo](runbook.md) al cambiar de simulación. |
+| Recargar el warehouse | El batch sustituye la carga anterior. Los eventos se acumulan por `event_id`; repetir uno no actualiza su contenido. |
+| Superar los controles de calidad | Se cumplen las [reglas definidas](data_quality.md). No se comprueba si el volumen es estadísticamente anómalo ni si los datos llegaron a tiempo. Los rechazos requieren revisión manual. |
 
-- no representan una empresa real.
-- no sirven para conclusiones comerciales reales.
-- sí sirven para demostrar diseño de pipeline, calidad, modelado y orquestación.
+El [modelo dbt](warehouse_model.md) no conserva versiones históricas de las dimensiones. Si un producto cambia de categoría, no se puede reconstruir la anterior a partir de `dim_product`. No hay snapshots de dbt, modelos incrementales, particionado físico del warehouse ni una capa común que defina métricas de negocio para todos los consumidores.
 
-## ES — Pipeline local
+### Qué implica ejecutar en local
 
-El pipeline batch y la vertical streaming se ejecutan en local. El consumer Kafka procesa lotes finitos, no un servicio continuo.
-
-No incluye:
-
-- despliegue cloud.
-- alta disponibilidad.
-- escalado distribuido.
-- gestión productiva de secretos.
-- monitorización externa.
-
-## ES — Data lake local
-
-Las capas `raw`, `bronze`, `silver`, `rejected` y `audit` viven en filesystem local.
-
-Limitaciones:
-
-- sin catálogo de datos.
-- sin control de permisos por capa.
-- sin versionado de objetos.
-- sin almacenamiento tipo S3/MinIO en el alcance actual.
-- sin control robusto de concurrencia.
-
-## ES — Ingesta full snapshot
-
-La ingesta extrae tablas completas.
-
-Limitaciones:
-
-- no hay CDC.
-- no hay incrementalidad.
-- no hay watermark.
-- reejecutar una misma `load_date` reemplaza outputs.
-
-## ES — Calidad de datos
-
-Las reglas son deterministas y locales.
-
-Limitaciones:
-
-- no hay reglas estadísticas.
-- no hay detección avanzada de anomalías.
-- no hay SLA de frescura.
-- no hay circuito automático de corrección de rejected.
-- audit es archivo local, no observabilidad productiva.
-
-## ES — Warehouse
-
-Las tablas batch de `warehouse_source` usan full refresh / replace. `web_events` usa append con deduplicación por `event_id`.
-
-Limitaciones:
-
-- no conserva histórico de snapshots.
-- no hay merge incremental para las tablas batch.
-- un `event_id` repetido se ignora; no existe actualización de eventos ya almacenados.
-- el histórico `web_events` presupone la misma generación sintética que `customers` y `products`; cambiar su seed o volumen requiere una demo limpia.
-- no hay SCD.
-- no hay particionado físico de warehouse.
-
-## ES — dbt
-
-El modelo dbt es inicial.
-
-Limitaciones:
-
-- marts pequeños.
-- sin capa semántica de métricas.
-- sin métricas avanzadas.
-- sin modelos incrementales.
-- sin snapshots dbt.
-- tests básicos, aunque útiles.
-
-## ES — Airflow
-
-Airflow es local/dev.
-
-Limitaciones:
-
-- modo standalone.
-- sin Celery/Kubernetes.
-- sin alertas externas.
-- sin SLA.
-- sin backfills avanzados.
-- sin gestión productiva de usuarios y permisos.
-
-## ES — PySpark local
-
-- `local[2]` ejecuta hasta dos tareas en un equipo, no en un clúster.
-- El resumen debe caber en memoria. La comparación con pandas también carga las entradas en memoria.
-- `no_prior_purchase` indica que no consta un pago anterior en la carga seleccionada, no que el cliente nunca haya comprado el producto.
-- Spark detecta referencias ausentes, pero no puede distinguir clientes o productos de distintas simulaciones que reutilizan el mismo ID.
-
-## ES — Herramientas fuera del alcance actual
-
-No forman parte del alcance actual:
-
-- dashboard.
-- MongoDB.
-- ML.
-- GenAI.
-- HDFS.
-- MinIO.
-
-Estas tecnologías solo deberían añadirse después si resuelven un problema concreto y documentado.
-
-## ES — Riesgo principal
-
-El mayor riesgo del proyecto no es que falten herramientas, sino añadir demasiadas antes de cerrar bien el flujo actual.
-
-La prioridad es que ambos flujos sean claros, reproducibles y explicables.
+- **Almacenamiento.** Los archivos del lake y la auditoría comparten el sistema de archivos local. No hay catálogo, permisos gestionados por capa, versionado de objetos ni bloqueo entre procesos. Consulta [qué se reemplaza en cada paso](idempotency.md) antes de repetir una ejecución.
+- **Kafka.** Se puede detener un broker para observar la recuperación, pero los tres comparten el mismo equipo. No hay protección frente a la pérdida de ese equipo. El consumidor procesa lotes finitos y los mensajes se pierden al eliminar los contenedores.
+- **Airflow.** El modo `standalone` permite revisar cada tarea del batch. No hay recuperación automática de fechas atrasadas, alertas externas, garantías de plazo (SLA) ni gestión de usuarios y secretos de producción.
+- **[PySpark](spark_local.md).** `local[2]` ejecuta hasta dos tareas a la vez en un solo equipo. El resumen debe caber en memoria; para comparar con pandas también deben caber las entradas. Los tiempos dependen de la máquina y del volumen elegido. No miden el rendimiento de un clúster.
 
 ---
 
-## EN — Objective
+## EN — Interpreting the results
 
-This document summarizes the known limitations of the v1.0 batch pipeline, v2.0 streaming vertical and v2.1 local PySpark analysis to avoid presenting the project as something it is not yet.
+If Spark labels a visit `no_prior_purchase`, it means **no earlier payment was found** for that customer and product in the selected snapshot. It does not prove that the customer never bought the product. For an anonymous visit, we cannot even make that comparison.
 
-## EN — Synthetic data
+[Synthetic data](source_model.md) lets us check whether the pipeline preserves relationships, amounts and events. Purchase frequencies reflect the generator's rules. They do not represent demand at a real company.
 
-The data is synthetic and generated with controlled rules.
+### What can change when repeating the demo
 
-Implications:
+| Situation | Consequence |
+|---|---|
+| Extracting the same `load_date` again | The full current state is read. The date labels a partition; it does not restore the store to an earlier state. There is no change data capture (CDC) or watermark to fetch only new records. |
+| Regenerating the store while keeping events | An old ID may disappear or refer to a different person or product. Spark detects missing references, but not reuse of a valid ID. [Reset the demo](runbook.md) when switching simulations. |
+| Reloading the warehouse | The batch replaces the previous snapshot. Events accumulate by `event_id`; replaying one does not update its contents. |
+| Passing quality checks | The data meets the [defined rules](data_quality.md). Checks do not detect statistically unusual volumes or measure whether data arrived on time. Rejected rows require manual review. |
 
-- it does not represent a real company.
-- it should not be used for real business conclusions.
-- it is useful to demonstrate pipeline design, quality, modeling and orchestration.
+The [dbt model](warehouse_model.md) does not keep historical versions of dimensions. If a product changes category, `dim_product` cannot tell us the old one. There are no dbt snapshots, incremental models, physical warehouse partitions or shared semantic layer defining business metrics for all consumers.
 
-## EN — Local pipeline
+### What running locally means
 
-The batch pipeline and streaming vertical run locally. The Kafka consumer processes finite batches rather than a continuous service.
-
-It does not include:
-
-- cloud deployment.
-- high availability.
-- distributed scaling.
-- production secret management.
-- external monitoring.
-
-## EN — Local data lake
-
-The `raw`, `bronze`, `silver`, `rejected` and `audit` layers live on the local filesystem.
-
-Limitations:
-
-- no data catalog.
-- no layer-level permission model.
-- no object versioning.
-- no S3/MinIO storage in the current scope.
-- no robust concurrency control.
-
-## EN — Full snapshot ingestion
-
-Ingestion extracts full tables.
-
-Limitations:
-
-- no CDC.
-- no incremental loading.
-- no watermark.
-- rerunning the same `load_date` replaces outputs.
-
-## EN — Data quality
-
-Rules are deterministic and local.
-
-Limitations:
-
-- no statistical rules.
-- no advanced anomaly detection.
-- no freshness SLA.
-- no automatic rejected-record correction flow.
-- audit is a local file, not production observability.
-
-## EN — Warehouse
-
-Batch tables in `warehouse_source` use full refresh / replace. `web_events` uses append with `event_id` deduplication.
-
-Limitations:
-
-- no snapshot history.
-- no incremental merge for batch tables.
-- a repeated `event_id` is ignored; stored events are not updated.
-- `web_events` history assumes the same synthetic generation as `customers` and `products`; changing their seed or volume requires a clean demo.
-- no SCD.
-- no physical warehouse partitioning.
-
-## EN — dbt
-
-The dbt model is initial.
-
-Limitations:
-
-- small marts.
-- no semantic metrics layer.
-- no advanced metrics.
-- no incremental models.
-- no dbt snapshots.
-- basic but useful tests.
-
-## EN — Airflow
-
-Airflow is local/dev.
-
-Limitations:
-
-- standalone mode.
-- no Celery/Kubernetes.
-- no external alerts.
-- no SLA.
-- no advanced backfills.
-- no production user and permission management.
-
-## EN — Local PySpark
-
-- `local[2]` runs up to two tasks on one machine, not a cluster.
-- The summary must fit in memory. The pandas comparison also loads the inputs into memory.
-- `no_prior_purchase` means there is no record of an earlier payment in the selected snapshot, not that the customer never bought the product.
-- Spark detects missing references but cannot distinguish customers or products from different simulations that reuse the same ID.
-
-## EN — Tools outside the current scope
-
-The following are not part of the current scope:
-
-- dashboard.
-- MongoDB.
-- ML.
-- GenAI.
-- HDFS.
-- MinIO.
-
-These technologies should only be added later if they solve a specific documented problem.
-
-## EN — Main risk
-
-The main project risk is not missing tools, but adding too many before closing the current flow properly.
-
-The priority is for both flows to be clear, reproducible and explainable.
+- **Storage.** Lake files and audit records share the local filesystem. There is no catalog, managed per-layer access, object versioning or cross-process locking. Check [what each step replaces](idempotency.md) before rerunning it.
+- **Kafka.** Stopping a broker demonstrates recovery, but all three share a host. They cannot protect against loss of that host. The consumer handles finite batches and removing the containers discards the messages.
+- **Airflow.** The `standalone` setup lets you inspect individual batch tasks. There is no automatic catchup, external alerting, service-level agreement (SLA) or production management of users and secrets.
+- **[PySpark](spark_local.md).** `local[2]` runs up to two tasks at a time on one machine. The summary must fit in memory; comparing with pandas requires the inputs to fit too. Timings depend on the machine and data volume. They do not measure cluster performance.

@@ -1,10 +1,14 @@
 # Source Model / Modelo Fuente
 
-## ES — Propósito
+## ES — Cómo se registra una compra
 
-Este documento describe el modelo operacional fuente de RetailPulse. Representa un e-commerce mínimo en PostgreSQL y sirve como punto de partida del pipeline.
+El cliente 7 hace el pedido 105: un libro (producto 42) por 20 € y una lámpara (producto 56) por 10 €. Paga los 30 € en una sola operación. ¿Por qué guardar la compra en tres tablas?
 
-No es un warehouse ni un modelo analítico. Es una fuente transaccional simulada para practicar ingesta, validación, carga y modelado posterior.
+- `orders` identifica al cliente y registra la fecha y el estado del pedido. Hay **una cabecera**.
+- `order_items` guarda la cantidad y el precio de cada producto. Hay **dos líneas** con el mismo `order_id`.
+- `payments` registra **un pago** de 30 €. Su fecha puede ser posterior a la del pedido.
+
+Así se puede recuperar el importe de cada línea sin repetir el pago. Los números del ejemplo son ilustrativos. El [esquema SQL](../sql/source_schema.sql) define las tablas y sus restricciones.
 
 ## ES — Tablas fuente
 
@@ -28,21 +32,15 @@ erDiagram
     ORDERS ||--|| PAYMENTS : has
 ```
 
-## ES — Decisiones de diseño
+## ES — Identificadores y reglas de la simulación
 
-- Las relaciones usan IDs técnicos: `customer_id`, `product_id`, `order_id`, `order_item_id` y `payment_id`.
-- `email`, `first_name`, `last_name`, `sku` y `product_name` son atributos descriptivos o comerciales, no claves relacionales principales.
-- `product_id` es la clave interna estable.
-- `sku` es el identificador comercial del producto y es único.
-- La variante del nombre modifica el precio base con un multiplicador sencillo; las variantes premium tienden a ser más caras y las básicas o compactas, más baratas.
-- El 20 % de los productos forma el catálogo inicial; el resto se incorpora durante el periodo simulado.
-- Cada producto tiene un único registro de inventario.
-- Cada pedido contiene una o varias líneas en `order_items`.
-- Una línea solo puede seleccionar productos dados de alta en la fecha del pedido.
-- Cada pedido tiene un único pago en `payments`.
-- Los estados de pedido y pago están restringidos por dominios controlados.
-- El generador usa una seed para que los datasets sean reproducibles.
-- `seed-db` reemplaza el contenido de las tablas fuente para evitar duplicados en reejecuciones.
+Las relaciones usan los IDs de la tabla anterior. Dos clientes pueden llamarse igual y un producto puede cambiar de nombre. El email y el SKU son únicos, pero identifican un contacto y una referencia comercial respectivamente. Para unir la línea del libro con el catálogo se utiliza `product_id = 42`, no el SKU ni el nombre.
+
+El [generador](../src/synthetic_data/generate_retail_data.py) crea por defecto 2.000 clientes, 300 productos y 10.000 pedidos con la semilla 42. Toma el 1 de enero de 2026 a las 00:00 UTC como referencia. El 20 % del catálogo está disponible desde el inicio; los demás productos se incorporan después. Cada pedido solo incluye productos disponibles en su fecha. Las variantes ajustan el precio base con un multiplicador.
+
+El diagrama representa la tienda generada. La base de datos permite **como máximo** un pago por pedido mediante `UNIQUE` y una fila de inventario por producto mediante la clave primaria. Es el generador el que proporciona un pago por pedido, al menos una línea y una fila de inventario incluso cuando el stock es cero.
+
+`make seed-db` reemplaza las seis tablas en una [transacción](../src/utils/database.py). La misma semilla y configuración permiten reproducir la tienda. Si cambian, no mezcles sus IDs con [eventos de otra simulación](idempotency.md).
 
 ## ES — Segmento sintético de comportamiento
 
@@ -56,9 +54,7 @@ Valores:
 - `inactive`
 - `new`
 
-Esta columna no representa un segmento real de negocio. No debe interpretarse como resultado analítico ni utilizarse como target de ML.
-
-En v1.0 puede conservarse como metadato auxiliar para explicar cómo se generaron los datos sintéticos.
+La etiqueta explica cómo se simuló la actividad. No es un segmento observado ni debe usarse como variable de entrada u objetivo de un modelo. El [análisis con Spark](spark_local.md) busca compras anteriores en los pagos, no en esta etiqueta.
 
 ## ES — Limitaciones
 
@@ -71,11 +67,15 @@ En v1.0 puede conservarse como metadato auxiliar para explicar cómo se generaro
 
 ---
 
-## EN — Purpose
+## EN — How a purchase is recorded
 
-This document describes the RetailPulse operational source model. It represents a minimal e-commerce system in PostgreSQL and acts as the starting point of the pipeline.
+Customer 7 places order 105 for a €20 book (product 42) and a €10 lamp (product 56), then pays €30 in one transaction. Why store the purchase in three tables?
 
-It is not a warehouse or analytical model. It is a simulated transactional source used to practice ingestion, validation, loading and later modeling.
+- `orders` identifies the customer and records the order date and status. There is **one header**.
+- `order_items` records quantity and price for each product. There are **two lines** with the same `order_id`.
+- `payments` records **one payment** of €30. The payment may occur after the order was placed.
+
+This keeps individual line amounts separate from the payment. The numbers are illustrative. The [SQL schema](../sql/source_schema.sql) defines the tables and their constraints.
 
 ## EN — Source tables
 
@@ -99,21 +99,15 @@ erDiagram
     ORDERS ||--|| PAYMENTS : has
 ```
 
-## EN — Design decisions
+## EN — Identifiers and simulation rules
 
-- Relationships use technical IDs: `customer_id`, `product_id`, `order_id`, `order_item_id` and `payment_id`.
-- `email`, `first_name`, `last_name`, `sku` and `product_name` are descriptive or commercial attributes, not primary relational keys.
-- `product_id` is the stable internal key.
-- `sku` is the commercial product identifier and is unique.
-- The name variant adjusts the base price with a simple multiplier; premium variants tend to cost more, while basic or compact variants tend to cost less.
-- Twenty percent of products form the initial catalogue; the rest are introduced during the simulated period.
-- Each product has one inventory record.
-- Each order contains one or more rows in `order_items`.
-- An order item can only select products created by the order date.
-- Each order has one payment in `payments`.
-- Order and payment statuses are restricted to controlled domains.
-- The generator uses a seed to make datasets reproducible.
-- `seed-db` replaces source table contents to avoid duplicates on reruns.
+Relationships use the IDs in the table above. Customers may share a name and products can be renamed. Email and SKU are unique, but represent a contact address and a commercial reference respectively. To join the book line to the catalog, use `product_id = 42`, not the SKU or name.
+
+By default, the [generator](../src/synthetic_data/generate_retail_data.py) creates 2,000 customers, 300 products and 10,000 orders with seed 42. Its reference time is January 1, 2026 at 00:00 UTC. The first 20% of the catalog is available at the start; the rest arrives later. Orders only contain products available on the order date. Product variants apply a multiplier to the base price.
+
+The diagram describes the generated store. The database allows **at most** one payment per order through `UNIQUE` and one inventory row per product through its primary key. The generator supplies one payment and at least one line per order, and an inventory row even for products with zero stock.
+
+`make seed-db` replaces all six tables in [one transaction](../src/utils/database.py). Using the same seed and configuration reproduces the store. If they change, do not mix the new IDs with [events from another simulation](idempotency.md).
 
 ## EN — Synthetic behavior segment
 
@@ -127,9 +121,7 @@ Values:
 - `inactive`
 - `new`
 
-This column is not a real business segment. It should not be interpreted as an analytical result or used as an ML target.
-
-In v1.0 it can be kept as an auxiliary metadata field to explain how synthetic data was generated.
+The label explains how activity was simulated. It is not an observed segment and must not be used as a model feature or target. The [Spark analysis](spark_local.md) looks for prior purchases in payments, not in this label.
 
 ## EN — Limitations
 

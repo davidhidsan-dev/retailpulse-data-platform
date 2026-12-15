@@ -1,425 +1,105 @@
 # Architecture / Arquitectura
 
-## ES — Objetivo de la arquitectura
+**ES** · Una compra deja un pedido y un pago en PostgreSQL. Si el cliente vuelve a consultar el producto, esa visita llega por Kafka. ¿Dónde se encuentran esos dos datos? Hay dos opciones: las tablas del warehouse para consultar con SQL y los archivos silver para el análisis con Spark.
 
-RetailPulse mantiene el pipeline batch local cerrado en v1.0 y añade en v2.0 un segundo flujo local para eventos web. Ambos flujos comparten el data lake raw, pero Kafka no sustituye PostgreSQL ni cambia el recorrido batch.
-
-El diseño prioriza la separación de responsabilidades y la trazabilidad entre capas, manteniendo una función clara para cada componente.
-
-## ES — Flujo general
+**EN** · A purchase creates an order and a payment in PostgreSQL. If the customer visits the product page again, that visit arrives through Kafka. There are two places to bring the records together: the warehouse tables for SQL queries and the silver files for Spark analysis.
 
 ```mermaid
 flowchart TD
-    source[(PostgreSQL source)]
-    ingestion[Python ingestion]
-    raw[raw CSV]
-    bronze[bronze Parquet]
-    quality[Python quality validation]
-    silver[silver Parquet]
-    rejected[rejected Parquet]
-    audit[audit quality_runs.parquet]
-    warehouse[(warehouse_source PostgreSQL)]
-    staging[dbt staging views]
-    marts[dbt marts]
-    airflow[Airflow DAG]
-    web_events[synthetic web events]
-    producer[Python producer]
-    kafka[(Kafka cluster: 3 brokers)]
-    consumer[Python consumer]
-    event_raw[raw JSONL]
-    event_bronze[bronze Parquet]
-    event_quality[Python event quality]
-    event_silver[silver Parquet]
-    event_rejected[rejected Parquet]
-    event_warehouse[(warehouse_source.web_events)]
-    event_staging[dbt stg_web_events]
-    event_marts[dbt web-event marts]
+    source[(PostgreSQL: public)] --> ingest[Python ingestion]
+    ingest --> csv[Raw CSV]
+    ingest --> bronze[Batch bronze]
+    bronze --> quality[Batch quality]
+    quality --> silver[Batch silver]
+    quality --> diag[Rejected + audit]
 
-    source --> ingestion
-    ingestion --> raw
-    ingestion --> bronze
-    bronze --> quality
-    quality --> silver
-    quality --> rejected
-    quality --> audit
-    silver --> warehouse
-    warehouse --> staging
-    staging --> marts
-    airflow -. orchestrates .-> source
-    airflow -. orchestrates .-> ingestion
-    airflow -. orchestrates .-> quality
-    airflow -. orchestrates .-> warehouse
-    airflow -. orchestrates .-> marts
-    web_events --> producer
-    producer --> kafka
-    kafka --> consumer
-    consumer --> event_raw
-    event_raw --> event_bronze
-    event_bronze --> event_quality
-    event_quality --> event_silver
-    event_quality --> event_rejected
+    source -->|Customer and product IDs| producer[Web event producer]
+    producer --> kafka[(Kafka: 3 brokers)]
+    kafka --> consumer[Python consumer]
+    consumer -->|Unreadable message| dlq[Kafka DLQ]
+    consumer --> raw[Raw JSONL]
+    raw --> eb[Event bronze]
+    eb --> eq[Event quality]
+    eq --> ed[Event rejected + audit]
+    eq --> es[Event silver]
+
+    silver -->|Replace| batch[(warehouse_source: 6 tables)]
+    es -->|Append| events[(warehouse_source.web_events)]
+    batch --> staging[dbt staging views]
+    events --> staging
+    staging --> marts[dbt marts]
     silver --> spark[Local PySpark]
-    event_silver --> spark
+    es --> spark
     spark --> summary[Purchase activity Parquet]
-    event_silver --> event_warehouse
-    event_warehouse --> event_staging
-    event_staging --> event_marts
+
+    dag[Airflow: batch DAG] -.-> source
+    dag -.-> ingest
+    dag -.-> quality
+    dag -.-> batch
+    dag -.-> staging
+    dag -.-> marts
 ```
 
-Versión textual:
+## ES — Dos recorridos hasta silver
 
-```text
-PostgreSQL source -> Python ingestion
-  ├── raw CSV
-  └── bronze Parquet -> quality validation
-                         ├── silver -> warehouse_source -> dbt staging -> dbt marts
-                         ├── rejected
-                         └── audit
+Las flechas continuas indican el recorrido de los datos. Las discontinuas muestran las tareas que coordina [Airflow](orchestration.md). El DAG genera la tienda, procesa el batch y ejecuta dbt. No produce ni consume eventos y tampoco lanza Spark.
 
-Airflow: orchestration of existing steps
-Streaming: web events -> Kafka -> Python consumer -> raw -> bronze -> quality
-                                                      ├── silver -> warehouse_source.web_events -> dbt
-                                                      └── rejected + audit
-PySpark: batch silver + event silver -> local analysis -> Parquet summary
-Dashboard: outside v1.0
-```
+### El pedido
 
-## ES — Componentes principales
+El [pedido 105](source_model.md) tiene dos líneas y un pago. Si la tienda cambia mientras leemos las tablas, podríamos ver un pedido sin su pago. La [ingesta](ingestion.md) lee las seis tablas dentro de una misma transacción para obtener una imagen coherente de clientes, productos, inventario, pedidos, líneas y pagos.
 
-### 1. Fuente PostgreSQL
+Con cada tabla en memoria, Python escribe dos archivos: un CSV **raw** para inspeccionar la extracción y un Parquet **bronze** con los metadatos de ingesta. No vuelve a leer el CSV. La fecha `load_date` identifica la partición; el `ingestion_id` común permite detectar archivos de intentos distintos.
 
-PostgreSQL simula el sistema operacional del e-commerce.
+### La visita
 
-Tablas fuente:
+El productor toma identificadores de clientes y productos de la tienda. Cada sesión pertenece a un cliente o es anónima. Con `session_id` como clave, sus eventos van a la misma partición mientras se mantenga el número de particiones.
 
-- `customers`
-- `products`
-- `inventory`
-- `orders`
-- `order_items`
-- `payments`
+En el [clúster Kafka](streaming.md), los consumidores de un grupo se reparten las tres particiones. Cada consumo guarda mensajes y metadatos en **raw JSONL**. Aquí sí se lee raw para crear bronze: se separan los campos del evento y se escribe un Parquet por fecha de evento y `run_id`.
 
-La fuente es sintética, pero mantiene relaciones y restricciones para representar un sistema transaccional controlado.
+### Qué llega al análisis
 
-### 2. Ingesta Python
+| Caso | Destino | Motivo |
+|---|---|---|
+| Mensaje sin una fecha interpretable | Cola de mensajes no procesables (DLQ) | El consumidor no puede elegir la partición raw. |
+| Evento con fecha válida y producto negativo | `rejected` | Se puede guardar, pero incumple una regla de calidad. |
+| Pedido completo con líneas y pago coherentes | `silver` | Supera los controles de filas y de pedido. |
 
-Python extrae las tablas fuente desde PostgreSQL y escribe snapshots locales.
+Las [validaciones](data_quality.md) guardan los motivos en `rejection_reason` y los recuentos en auditoría, por tabla o lote. La auditoría permite comprobar qué ejecución aprobó los archivos antes de utilizarlos.
 
-Raw y bronze se escriben desde el mismo DataFrame extraído; bronze no se construye releyendo el CSV raw. Las flechas discontinuas del diagrama representan coordinación de Airflow, no transferencia de datos.
+## ES — Dos usos de silver
 
-Responsabilidades:
-
-- conectarse a PostgreSQL.
-- extraer tablas fuente.
-- escribir raw y bronze.
-- añadir metadatos de ingesta.
-- exponer comandos CLI reproducibles.
-
-### 3. Raw
-
-`raw` guarda snapshots CSV sin transformar.
-
-Su objetivo es conservar una copia simple e inspeccionable de lo extraído. No es la capa analítica principal.
-
-### 4. Bronze
-
-`bronze` guarda Parquet con metadatos técnicos:
-
-- `ingestion_id`
-- `ingested_at`
-- `source_system`
-- `source_table`
-
-Bronze todavía no se considera dato aprobado para analítica.
-
-### 5. Validación de calidad
-
-La validación lee bronze, aplica reglas deterministas y separa registros válidos e inválidos.
-
-Comprueba completitud, unicidad, dominios permitidos, importes y claves foráneas simples.
-
-### 6. Silver
-
-`silver` contiene solo registros que superan las reglas de calidad.
-
-Es la única entrada del warehouse analítico tanto para tablas batch como para eventos.
-
-### 7. Rejected
-
-`rejected` conserva registros inválidos con `rejection_reason`.
-
-No alimenta marts porque podría contaminar métricas de negocio. Su uso es diagnóstico, auditoría y posible reproceso.
-
-### 8. Audit
-
-`data/audit/quality_runs.parquet` resume cada validación con conteos de entrada, válidos, rechazados y estado por tabla.
-
-### 9. Warehouse source
-
-`warehouse_source` expone en PostgreSQL las seis tablas batch silver y `web_events` para dbt.
-
-Las tablas batch usan full refresh / replace. `web_events` usa append transaccional con `event_id` como clave de conflicto, por lo que repetir el mismo `run_id` no duplica eventos.
-
-### 10. dbt staging
-
-Los modelos `stg_*` seleccionan columnas explícitas, castean tipos y conservan metadatos. No hacen joins ni agregaciones.
-
-### 11. dbt marts
-
-Los marts iniciales son:
-
-- `dim_customer`
-- `dim_product`
-- `dim_date`
-- `fact_sales`
-- `fact_inventory`
-- `fact_web_events`
-- `fact_web_sessions`
-
-`fact_sales` tiene grano de línea de pedido, `fact_inventory` de producto, `fact_web_events` de evento y `fact_web_sessions` de sesión.
-
-### 12. Airflow
-
-Airflow orquesta el flujo batch completo con un DAG manual local. No contiene lógica de transformación ni reglas de negocio. La vertical streaming v2.0 todavía se ejecuta mediante comandos separados.
-
-### 13. Streaming Kafka v2.0
-
-Un producer Python usa clientes y productos existentes en PostgreSQL para publicar eventos web sintéticos en las tres particiones de `retailpulse.web_events`, usando `session_id` como message key. Cada sesión conserva un único cliente o permanece anónima. Uno o varios consumers del mismo grupo pueden repartirse las particiones y conservan el payload y los metadatos `topic`, `partition`, `offset`, `timestamp` y `key` en raw JSONL. Un paso posterior aplana cada sobre raw y escribe un Parquet bronze por `run_id`, conservando la trazabilidad al fichero de origen. La validación separa eventos silver y rejected, con auditoría por `run_id`. Solo silver aprobado se añade de forma idempotente a `warehouse_source.web_events`; dbt lo transforma en hechos de evento y sesión.
-
-Esta vertical usa tres nodos combinados KRaft, tres particiones, factor de replicación tres y mínimo de dos réplicas sincronizadas. Permite demostrar distribución, consumer groups, failover, capas lake, calidad, carga incremental y modelado dbt, pero todavía no está orquestada por Airflow.
-
-### 14. PySpark local v2.1
-
-PySpark lee directamente los Parquet de silver de una carga batch y uno o más lotes de eventos aprobados. No depende del warehouse ni de dbt y se ejecuta fuera del DAG de Airflow.
-
-Para cada cliente y producto se obtiene la primera fecha de pago de un pedido completado y pagado. Solo se considera compra previa si `payment_date < occurred_at`. El resumen cuenta eventos por día UTC, categoría, tipo de evento e historial de compra.
-
-La salida se guarda en `data/analytics/purchase_activity/`. Más detalle: [PySpark local](spark_local.md).
-
-## ES — Por qué rejected no entra al warehouse analítico
-
-El warehouse debe modelar datos aprobados. Los registros rechazados pueden contener emails inválidos, precios negativos, estados desconocidos, claves foráneas rotas o totales inconsistentes.
-
-Por eso el flujo es:
-
-```text
-silver   -> warehouse_source -> dbt -> marts
-rejected -> diagnóstico / auditoría / posible reproceso
-```
-
-## ES — Fuera de v1.0
-
-La v1.0 no incluye dashboard, cargas incrementales ni despliegue productivo. Otras extensiones tecnológicas se evaluarán por separado si aportan valor al proyecto.
+- **[PostgreSQL y dbt](warehouse_model.md).** La carga reemplaza las seis tablas batch de `warehouse_source` y añade los eventos nuevos por `event_id`. Las vistas de staging fijan los tipos. Los marts permiten consultar líneas de venta, stock, eventos y sesiones junto con las dimensiones de cliente, producto y fecha.
+- **[PySpark local](spark_local.md).** Lee una carga batch y los lotes de eventos elegidos directamente desde silver. Si el cliente 7 pagó el libro 42 antes de volver a verlo, esa visita cuenta una vez como actividad posterior a la compra. El resumen por día UTC, categoría, acción e historial se guarda en `data/analytics/purchase_activity/`.
 
 ---
 
-## EN — Architecture objective
+## EN — Two paths to silver
 
-RetailPulse keeps the local v1.0 batch pipeline stable and adds a second local web-event flow in v2.0. Both flows use local raw storage, but Kafka does not replace PostgreSQL or change the batch path.
+Solid arrows show data flow. Dotted arrows show what [Airflow](orchestration.md) coordinates. The DAG generates the store data, processes the batch and runs dbt. It does not produce or consume events or start Spark.
 
-The design prioritizes separation of responsibilities and traceability across layers, keeping a clear purpose for each component.
+### The order
 
-## EN — General flow
+[Order 105](source_model.md) has two lines and one payment. If the store changes while we read the tables, we could see an order without its payment. [Ingestion](ingestion.md) reads all six tables in one transaction for a consistent view of customers, products, inventory, orders, order items and payments.
 
-```mermaid
-flowchart TD
-    source[(PostgreSQL source)]
-    ingestion[Python ingestion]
-    raw[raw CSV]
-    bronze[bronze Parquet]
-    quality[Python quality validation]
-    silver[silver Parquet]
-    rejected[rejected Parquet]
-    audit[audit quality_runs.parquet]
-    warehouse[(warehouse_source PostgreSQL)]
-    staging[dbt staging views]
-    marts[dbt marts]
-    airflow[Airflow DAG]
-    web_events[synthetic web events]
-    producer[Python producer]
-    kafka[(Kafka cluster: 3 brokers)]
-    consumer[Python consumer]
-    event_raw[raw JSONL]
-    event_bronze[bronze Parquet]
-    event_quality[Python event quality]
-    event_silver[silver Parquet]
-    event_rejected[rejected Parquet]
-    event_warehouse[(warehouse_source.web_events)]
-    event_staging[dbt stg_web_events]
-    event_marts[dbt web-event marts]
+From each in-memory table, Python writes two files: a **raw** CSV for inspection and a **bronze** Parquet file with ingestion metadata. It does not read the CSV back. The `load_date` identifies the partition; the shared `ingestion_id` reveals files from different attempts.
 
-    source --> ingestion
-    ingestion --> raw
-    ingestion --> bronze
-    bronze --> quality
-    quality --> silver
-    quality --> rejected
-    quality --> audit
-    silver --> warehouse
-    warehouse --> staging
-    staging --> marts
-    airflow -. orchestrates .-> source
-    airflow -. orchestrates .-> ingestion
-    airflow -. orchestrates .-> quality
-    airflow -. orchestrates .-> warehouse
-    airflow -. orchestrates .-> marts
-    web_events --> producer
-    producer --> kafka
-    kafka --> consumer
-    consumer --> event_raw
-    event_raw --> event_bronze
-    event_bronze --> event_quality
-    event_quality --> event_silver
-    event_quality --> event_rejected
-    silver --> spark[Local PySpark]
-    event_silver --> spark
-    spark --> summary[Purchase activity Parquet]
-    event_silver --> event_warehouse
-    event_warehouse --> event_staging
-    event_staging --> event_marts
-```
+### The visit
 
-Text version:
+The producer uses customer and product IDs from the store. Each session belongs to one customer or is anonymous. Using `session_id` as the key keeps its events in the same partition as long as the partition count stays the same.
 
-```text
-PostgreSQL source -> Python ingestion
-  ├── raw CSV
-  └── bronze Parquet -> quality validation
-                         ├── silver -> warehouse_source -> dbt staging -> dbt marts
-                         ├── rejected
-                         └── audit
+In the [Kafka cluster](streaming.md), consumers in a group share the three partitions. Each run stores messages and metadata in **raw JSONL**. This time bronze reads raw: it flattens the event fields and writes one Parquet file per event date and `run_id`.
 
-Airflow: orchestration of existing steps
-Streaming: web events -> Kafka -> Python consumer -> raw -> bronze -> quality
-                                                      ├── silver -> warehouse_source.web_events -> dbt
-                                                      └── rejected + audit
-PySpark: batch silver + event silver -> local analysis -> Parquet summary
-Dashboard: outside v1.0
-```
+### What reaches the analysis
 
-## EN — Main components
+| Case | Destination | Why |
+|---|---|---|
+| Message without a usable date | Dead letter queue (DLQ) | The consumer cannot choose a raw partition. |
+| Event with a valid date and negative product ID | `rejected` | It can be stored but fails a quality rule. |
+| Complete order with consistent lines and payment | `silver` | It passes both row and order checks. |
 
-### 1. PostgreSQL source
+[Quality checks](data_quality.md) store reasons in `rejection_reason` and record counts in the audit files by table or run. The audit identifies the validation that approved the files before they are used.
 
-PostgreSQL simulates the e-commerce operational system.
+## EN — Two uses of silver
 
-Source tables:
-
-- `customers`
-- `products`
-- `inventory`
-- `orders`
-- `order_items`
-- `payments`
-
-The source is synthetic, but it keeps relationships and constraints to represent a controlled transactional system.
-
-### 2. Python ingestion
-
-Python extracts source tables from PostgreSQL and writes local snapshots.
-
-Raw and bronze are written from the same extracted DataFrame; bronze is not built by rereading the raw CSV. Dashed arrows represent Airflow coordination, not data transfer.
-
-Responsibilities:
-
-- connect to PostgreSQL.
-- extract source tables.
-- write raw and bronze.
-- add ingestion metadata.
-- expose reproducible CLI commands.
-
-### 3. Raw
-
-`raw` stores untransformed CSV snapshots.
-
-Its purpose is to keep a simple inspectable copy of what was extracted. It is not the main analytical layer.
-
-### 4. Bronze
-
-`bronze` stores Parquet files with technical metadata:
-
-- `ingestion_id`
-- `ingested_at`
-- `source_system`
-- `source_table`
-
-Bronze is still not trusted for analytics.
-
-### 5. Quality validation
-
-Quality validation reads bronze, applies deterministic rules and separates valid and invalid records.
-
-It checks completeness, uniqueness, accepted domains, amounts and simple foreign keys.
-
-### 6. Silver
-
-`silver` contains only records that passed all quality checks.
-
-It is the only input to the analytical warehouse for both batch tables and events.
-
-### 7. Rejected
-
-`rejected` keeps invalid records with `rejection_reason`.
-
-It does not feed marts because it could contaminate business metrics. Its purpose is diagnosis, audit and possible reprocessing.
-
-### 8. Audit
-
-`data/audit/quality_runs.parquet` summarizes each validation with input, valid, rejected and status counts by table.
-
-### 9. Warehouse source
-
-`warehouse_source` exposes the six batch silver tables and `web_events` in PostgreSQL for dbt.
-
-Batch tables use full refresh / replace. `web_events` uses transactional append with `event_id` as the conflict key, so loading the same `run_id` again does not duplicate events.
-
-### 10. dbt staging
-
-`stg_*` models select explicit columns, cast types and preserve metadata. They do not join or aggregate.
-
-### 11. dbt marts
-
-Initial marts:
-
-- `dim_customer`
-- `dim_product`
-- `dim_date`
-- `fact_sales`
-- `fact_inventory`
-- `fact_web_events`
-- `fact_web_sessions`
-
-`fact_sales` is at order-item grain, `fact_inventory` at product grain, `fact_web_events` at event grain and `fact_web_sessions` at session grain.
-
-### 12. Airflow
-
-Airflow orchestrates the full batch flow with a local manual DAG. It does not contain transformation logic or business rules. The v2.0 streaming vertical still runs through separate commands.
-
-### 13. Kafka streaming v2.0
-
-A Python producer uses existing PostgreSQL customers and products to publish synthetic web events across the three partitions of `retailpulse.web_events`, with `session_id` as the message key. Each session keeps one customer or remains anonymous. One or more consumers in the same group can divide the partitions and preserve the payload and the `topic`, `partition`, `offset`, `timestamp` and `key` metadata in raw JSONL. A later step flattens each raw envelope and writes one bronze Parquet file per `run_id`, preserving traceability to the source file. Validation separates silver and rejected events, with audit records per `run_id`. Only approved silver is appended idempotently to `warehouse_source.web_events`; dbt transforms it into event and session facts.
-
-This vertical uses three combined KRaft nodes, three partitions, replication factor three and a minimum of two in-sync replicas. It demonstrates distribution, consumer groups, failover, lake layers, quality, incremental loading and dbt modeling, but is not yet orchestrated by Airflow.
-
-### 14. Local PySpark v2.1
-
-PySpark reads approved silver Parquet files directly from one batch snapshot and one or more event runs. It does not depend on the warehouse or dbt and runs outside the Airflow DAG.
-
-For each customer and product, the analysis finds the earliest payment date for a completed, paid order. Only `payment_date < occurred_at` qualifies as a prior purchase. The summary counts events by UTC day, category, event type and purchase history.
-
-The output is stored in `data/analytics/purchase_activity/`. See [local PySpark](spark_local.md).
-
-## EN — Why rejected does not enter the analytical warehouse
-
-The warehouse should model approved data. Rejected records can contain invalid emails, negative prices, unknown statuses, broken foreign keys or inconsistent totals.
-
-Therefore, the flow is:
-
-```text
-silver   -> warehouse_source -> dbt -> marts
-rejected -> diagnosis / audit / possible reprocessing
-```
-
-## EN — Outside v1.0
-
-v1.0 does not include a dashboard, incremental loading or production deployment. Other technology extensions will be evaluated separately if they add value to the project.
+- **[PostgreSQL and dbt](warehouse_model.md).** The loader replaces the six batch tables in `warehouse_source` and appends new events by `event_id`. Staging views define the types. The marts expose sales lines, stock, events and sessions alongside customer, product and date dimensions.
+- **[Local PySpark](spark_local.md).** It reads one batch snapshot and the selected event runs directly from silver. If customer 7 paid for book 42 before viewing it again, that visit counts once as activity after purchase. The summary by UTC day, category, action and purchase history goes to `data/analytics/purchase_activity/`.
