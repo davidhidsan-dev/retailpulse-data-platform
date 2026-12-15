@@ -6,7 +6,7 @@
 
 **[RetailPulse v2.1](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.1)** · [Architecture](docs/architecture.md) · [Runbook](docs/runbook.md)
 
-What does a customer do after buying a product? An online store records payments in one system and visits in another. RetailPulse brings those histories together to analyze sales and browsing without mistaking a return visit for another purchase.
+RetailPulse is an **end-to-end data engineering platform** for e-commerce. It combines batch ingestion of transactional data with streaming web events. It validates both sources and turns them into analytical models for studying sales and browsing behavior.
 
 The project runs locally on synthetic data. By default, Python generates a store with 2,000 customers, 300 products and 10,000 orders. Web events use customers and products from that store and also support anonymous visitors.
 
@@ -20,11 +20,19 @@ The project runs locally on synthetic data. By default, Python generates a store
 
 For example, if a customer buys the same book twice and then visits its product page, the result is **one view after a purchase**. The analysis counts events, not combinations of views and orders.
 
-## How data reaches the analysis
+## Technology stack
 
-The batch pipeline extracts six PostgreSQL tables. A Kafka consumer can capture browsing events independently. Both pipelines preserve the source data and publish records that pass quality checks as Parquet files in **silver**.
-
-From silver, you can load PostgreSQL and build SQL models with dbt, or run PySpark directly on selected files. Spark does not require a warehouse load.
+| Technology | Role in RetailPulse |
+|---|---|
+| PostgreSQL | Stores the six operational tables and the warehouse in separate schemas. |
+| Apache Kafka | Partitions web events by session and retains unprocessable messages in a dead letter queue (DLQ). |
+| Python and pandas | Extract data, apply quality rules and record rejected rows with their reasons. |
+| Parquet and PyArrow | Preserve data types in the local lake: `bronze` holds data before validation and `silver` holds approved records. |
+| SQL and dbt | Build and test warehouse dimensions and fact tables. |
+| Apache Spark (PySpark) | Matches visits to payments locally by reading `silver` directly, without a warehouse load. |
+| Apache Airflow | Orchestrates the batch pipeline and tracks logs and retries for each task. |
+| Docker Compose | Starts PostgreSQL, Airflow and the local three-broker Kafka cluster. |
+| pytest and GitHub Actions | pytest checks pipeline behavior. GitHub Actions runs the tests and audits dependencies. |
 
 ## First run
 
