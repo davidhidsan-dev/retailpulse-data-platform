@@ -34,18 +34,28 @@ Hasta 10 millones de eventos, ambos modos de Spark coincidieron con pandas en ca
 | 100.000.000 | Standalone | 1.810 | — | 4,332 | 394,613 | 0,010 |
 | 100.000.000 | `local[2]` | 1.810 | — | 3,911 | 388,650 | 0,012 |
 
+<details>
+<summary>Cómo interpretar esta tabla</summary>
+
+- **Eventos** son las filas de entrada. **Grupos** son las filas del resumen: una por cada combinación de fecha UTC, categoría, tipo de evento e historial de compra. Por ejemplo, tres visitas anónimas a productos de la misma categoría en un mismo día forman un grupo con `event_count = 3`.
+- **Modo Spark** indica si la consulta se ejecutó en `local[2]` o en el clúster Standalone.
+- **pandas (s)** y **Spark (s)** miden la lectura de Parquet, las comprobaciones y el cálculo en segundos. Son los tiempos que se comparan entre motores.
+- **Arranque Spark (s)** mide la creación de la sesión. **Escritura (s)** mide la conversión del resumen a una tabla de PyArrow y su escritura en Parquet. Ambos tiempos se miden por separado.
+
+</details>
+
 **Por qué aparece «—» en pandas.** La [referencia](../src/spark/pandas_reference.py) carga todos los eventos en memoria. Al probarla por separado con 100 millones, Docker detuvo el contenedor al alcanzar su límite de 8 GiB sin swap. No hay un tiempo comparable ni se probó una implementación de pandas por bloques.
 
 Con **100 millones de eventos y 10 millones de pedidos**, los seis Parquet ocupaban 2,22 GB. Al comprobar los IDs de evento, Spark escribió datos intermedios en disco para liberar memoria (*Disk Spill* en la Spark UI): 4,73 GB en local y 1,30 GB en Standalone. Los dos hilos locales compartían 1 GiB de heap; en el clúster cada executor disponía de 1 GiB.
 
 <details>
-<summary>Condiciones de la prueba y qué mide cada columna</summary>
+<summary>Condiciones de la prueba y verificación de resultados</summary>
 
 - **Equipo:** Intel i7-12700KF, Docker Desktop con Linux y 15,5 GiB disponibles. Misma imagen para ambos modos. En esta tabla, Standalone usa dos workers con un núcleo y 1 GiB por executor. Ni pandas ni el driver local tenían ese límite de CPU.
 - **Configuración:** 8 particiones iniciales de *shuffle* hasta 10 millones de eventos y 128 para 100 millones. Así, cuando Spark redistribuye los datos, cada tarea recibe una porción más pequeña. La ejecución adaptativa (AQE) sigue activa y `spark.sql.files.maxPartitionBytes=1m`.
 - **Orden:** cada fila corresponde a una sesión nueva de Spark. Hasta 10 millones se ejecuta primero pandas. Las cachés y el orden pueden influir. El arranque no incluye construir la imagen.
-- **Lectura y cálculo:** las columnas pandas y Spark incluyen ambos pasos y las comprobaciones de datos. Spark evalúa de forma diferida: `take(1)` y `collect()` activan el trabajo. Forzar otra acción para aislar la lectura cambiaría la prueba.
-- **Escritura:** antes de escribir `result-*.parquet`, se comprueba que la suma de `event_count` coincida con el volumen generado. Por defecto, también se compara cada grupo con pandas. Con `--spark-only` se omite esa comparación y se imprime la huella SHA-256 de los grupos ordenados para contrastar ejecuciones.
+- **Ejecución:** Spark evalúa de forma diferida. Las acciones `take(1)` y `collect()` activan el trabajo. Forzar otra acción para aislar la lectura cambiaría la prueba.
+- **Verificación:** antes de escribir `result-*.parquet`, se comprueba que la suma de `event_count` coincida con el volumen generado. Por defecto, también se compara cada grupo con pandas. Con `--spark-only` se omite esa comparación y se imprime la huella SHA-256 de los grupos ordenados para contrastar ejecuciones.
 
 </details>
 
@@ -71,8 +81,6 @@ xychart-beta horizontal
 <details>
 <summary>Ver tiempos, aceleración y memoria</summary>
 
-La aceleración se calcula dividiendo el tiempo de A (394,613 s) entre el de cada prueba. Los tiempos incluyen lectura y cálculo. *Spill de IDs* solo mide la escritura temporal en disco al comprobar los IDs de evento.
-
 | Prueba | Workers × núcleos | Heap / executor | Límite / worker | Spill de IDs | Tiempo | Aceleración |
 |---|---:|---:|---:|---:|---:|---:|
 | A | 2 × 1 | 1 GiB | 2 GiB | 1,30 GB | 394,613 s | 1,00× |
@@ -81,6 +89,10 @@ La aceleración se calcula dividiendo el tiempo de A (394,613 s) entre el de cad
 | D | 4 × 1 | 1 GiB | 2 GiB | 1,30 GB | 233,246 s | 1,69× |
 | E | 2 × 4 | 2 GiB | 3 GiB | 1,13 GB | 159,186 s | 2,48× |
 | F | 4 × 2 | 1 GiB | 2 GiB | 4,74 GB | 169,446 s | 2,33× |
+
+- **Heap / executor** es la memoria que la JVM de cada executor reserva para objetos y datos. **Límite / worker** es el máximo de memoria del contenedor completo, que también aloja el proceso worker.
+- **Spill de IDs** mide los datos temporales que Spark escribió en disco al comprobar los IDs de evento, no el tamaño del resultado.
+- **Tiempo** incluye lectura y cálculo. La **aceleración** se obtiene dividiendo el tiempo de A entre el de cada prueba. Para E: 394,613 / 159,186 ≈ 2,48×.
 
 </details>
 
@@ -105,6 +117,8 @@ La referencia de esta serie utiliza 128 particiones de *shuffle*, sin caché y c
 | Broadcast solo del catálogo | `--no-aqe --join broadcast` | 179,640 s |
 | Agrupar particiones existentes | `--no-aqe --coalesce 128` | 137,412 s |
 | Redistribuir por producto | `--no-aqe --repartition 128` | 119,703 s |
+
+**Cómo leer las opciones:** cada fila parte de `--partitions 128`. «Ninguna» significa que no se añade ninguna opción, por lo que AQE queda activo. Las filas no acumulan los ajustes anteriores.
 
 - **AQE y caché**, cada uno frente a la referencia. AQE agrupó 128 tareas en 64 al comprobar los IDs. Con caché, Spark reutilizó los eventos (`InMemoryTableScan`), pero en el cruce final los 2,89 GB de caché estaban en disco. Ninguna opción redujo el tiempo de esta consulta.
 - **Estrategia de cruce.** Las dos variantes de `--join` desactivan el broadcast automático. Replicar solo los 500 productos cambió el cruce del catálogo de `SortMergeJoin` a `BroadcastHashJoin` y redujo el tiempo total un 21 %. La referencia ya replicaba el catálogo automáticamente y podía hacerlo con otras tablas pequeñas.
@@ -139,6 +153,8 @@ xychart-beta horizontal
 | 128 (referencia) | 140,786 s | 0 GB |
 | 256 | 135,737 s | 0 GB |
 
+**Particiones de shuffle** indica en cuántas partes se redistribuyen las filas, no cuántos archivos se leen. **Lectura y cálculo** cubre la consulta completa; la **escritura temporal** solo se mide durante la comprobación de IDs.
+
 </details>
 
 Al comprobar los IDs, Spark escribió en disco 5,66 GB con 8 particiones y 5,55 GB con 32. **Con 128 y 256 particiones no necesitó escribir en disco en esa etapa.** Pasar de 128 a 256 ahorró unos cinco segundos en esta ejecución, una diferencia pequeña para elegir un valor por defecto. Los diez Parquet de esta serie coincidieron fila por fila con los 1.810 grupos del resultado original.
@@ -157,6 +173,8 @@ Para observar cada cambio, añadimos estas opciones al comando distribuido de `b
 | `--cache` | `InMemoryTableScan` al reutilizar los eventos durante la sesión. | 12,463 |
 | `--coalesce 1 --partitions 2` | `Coalesce` redujo la entrada a una partición; el shuffle posterior partió de dos. | 12,153 |
 | `--repartition 8 --no-aqe` | `hashpartitioning(product_id, 8)` redistribuyó los eventos por producto. | 12,781 |
+
+**Plan** describe cómo Spark ejecutó la operación. **Spark (s)** mide la lectura y el cálculo completos, no solo el paso que aparece en esa fila.
 
 Forzar el broadcast del catálogo no mejoró la primera medición. Tampoco vimos una mejora al guardar los eventos en caché frente a los 11,853 s de la configuración base.
 
@@ -192,9 +210,13 @@ xychart-beta horizontal
 | 0,8 | 80.048.312 | 80.208.432 | 113,0 s | 306,341 s |
 | 1 | 100.000.000 | 100.000.000 | 147,0 s | 350,725 s |
 
+- **`hot_share`** es la probabilidad de forzar la selección del primer pedido para una sesión. Con `0.8`, se fuerza esa elección en aproximadamente el 80 % de las sesiones. El porcentaje de eventos puede variar.
+- **Eventos del producto más popular** cuenta solo las visitas e interacciones con ese producto. **Filas en la mayor partición** incluye también los eventos de otros productos que hayan llegado a esa partición.
+- **Tiempo de esa tarea** mide el procesamiento de la mayor partición tras el primer reparto por producto. **Consulta completa** incluye todas las etapas, con tareas que pueden ejecutarse en paralelo.
+
 </details>
 
-La tarea medida es la que más filas recibió tras el primer reparto por producto. Con `hot_share=0.8`, la partición 83 reunió las visitas al producto 236 y otras 160.120 visitas a productos distintos. Con `hot_share=1`, las otras 127 particiones quedaron vacías. **La consulta tardó 2,89 veces lo que tardó la referencia**: en esa etapa solo un núcleo podía procesar los datos.
+Con `hot_share=0.8`, la partición 83 reunió las visitas al producto 236 y otras 160.120 visitas a productos distintos. Con `hot_share=1`, las otras 127 particiones quedaron vacías. **La consulta tardó 2,89 veces lo que tardó la referencia**: en esa etapa solo un núcleo podía procesar los datos.
 
 El [generador](../src/spark/generate_experiment.py) asigna el primer pedido a una proporción de las sesiones. Por eso también concentra los clientes identificados. Es una ejecución por muestra, no una medición aislada del coste de `repartition`. Comprobamos los grupos de cada resultado por separado, recalculándolos por bloques desde sus Parquet de entrada.
 
@@ -381,18 +403,28 @@ Up to 10 million events, both Spark modes matched pandas in every group. At **10
 | 100,000,000 | Standalone | 1,810 | — | 4.332 | 394.613 | 0.010 |
 | 100,000,000 | `local[2]` | 1,810 | — | 3.911 | 388.650 | 0.012 |
 
+<details>
+<summary>How to read this table</summary>
+
+- **Events** is the number of input rows. **Groups** is the number of summary rows: one for each combination of UTC date, category, event type and purchase history. For example, three anonymous product views in the same category on the same day form one group with `event_count = 3`.
+- **Spark mode** shows whether the query ran in `local[2]` or on the Standalone cluster.
+- **pandas (s)** and **Spark (s)** measure Parquet reads, data checks and computation in seconds. Use these two columns to compare engines.
+- **Spark startup (s)** measures session creation. **Write (s)** measures conversion of the summary to a PyArrow table and writing it to Parquet. Both are timed separately.
+
+</details>
+
 **Why pandas shows “—”.** The [reference implementation](../src/spark/pandas_reference.py) loads all events into memory. In a separate run with 100 million events, Docker stopped the container when it reached its 8 GiB limit with swap disabled. There is no comparable time, and we did not test a chunked pandas implementation.
 
 With **100 million events and 10 million orders**, the six Parquet files occupied 2.22 GB. While checking event IDs, Spark wrote intermediate data to disk to free up memory (*Disk Spill* in the Spark UI): 4.73 GB locally and 1.30 GB in Standalone. Both local threads shared a 1 GiB heap, while each executor on the cluster had 1 GiB.
 
 <details>
-<summary>Test conditions and what the timings include</summary>
+<summary>Test conditions and result verification</summary>
 
 - **Hardware:** Intel i7-12700KF, Docker Desktop running Linux with 15.5 GiB available. Both modes used the same image. In this table, Standalone uses two workers with one core and 1 GiB per executor. Neither pandas nor the local driver had that CPU limit.
 - **Configuration:** 8 initial shuffle partitions up to 10 million events and 128 at 100 million. This gives each task a smaller share of the data when Spark redistributes it. Adaptive Query Execution (AQE) stays enabled and `spark.sql.files.maxPartitionBytes=1m`.
 - **Order:** each row represents a fresh Spark session. Up to 10 million events, pandas runs first. Caching and execution order can affect measurements. Startup excludes building the Docker image.
-- **Reading and computing:** both the pandas and Spark columns include reads, data checks and computation. Spark uses lazy evaluation: `take(1)` and `collect()` trigger execution. Forcing an extra action to isolate reading would change the experiment.
-- **Writing:** before writing `result-*.parquet`, the benchmark checks that the sum of `event_count` matches the generated volume. By default, it also compares every group with pandas. With `--spark-only`, it skips that comparison and prints the SHA-256 digest of the sorted groups to compare runs.
+- **Execution:** Spark uses lazy evaluation. Actions such as `take(1)` and `collect()` trigger execution. Forcing an extra action to isolate reading would change the experiment.
+- **Verification:** before writing `result-*.parquet`, the benchmark checks that the sum of `event_count` matches the generated volume. By default, it also compares every group with pandas. With `--spark-only`, it skips that comparison and prints the SHA-256 digest of the sorted groups to compare runs.
 
 </details>
 
@@ -418,8 +450,6 @@ xychart-beta horizontal
 <details>
 <summary>View timings, speedup and memory</summary>
 
-Speedup is the time for A (394.613 s) divided by each run’s time. Timings include reading and computation. *ID spill* measures temporary disk writes during the event ID check only.
-
 | Test | Workers × cores | Heap / executor | Limit / worker | ID spill | Time | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
 | A | 2 × 1 | 1 GiB | 2 GiB | 1.30 GB | 394.613 s | 1.00× |
@@ -428,6 +458,10 @@ Speedup is the time for A (394.613 s) divided by each run’s time. Timings incl
 | D | 4 × 1 | 1 GiB | 2 GiB | 1.30 GB | 233.246 s | 1.69× |
 | E | 2 × 4 | 2 GiB | 3 GiB | 1.13 GB | 159.186 s | 2.48× |
 | F | 4 × 2 | 1 GiB | 2 GiB | 4.74 GB | 169.446 s | 2.33× |
+
+- **Heap / executor** is the JVM heap allocated to each executor. **Limit / worker** caps memory for the entire container, which also runs the worker process.
+- **ID spill** measures temporary data written to disk during the event ID check, not the size of the result.
+- **Time** includes reading and computation. **Speedup** is the time for A divided by the time for each run. For E: 394.613 / 159.186 ≈ 2.48×.
 
 </details>
 
@@ -452,6 +486,8 @@ The baseline for this series uses 128 shuffle partitions, no caching and Adaptiv
 | Broadcast the catalog only | `--no-aqe --join broadcast` | 179.640 s |
 | Combine existing partitions | `--no-aqe --coalesce 128` | 137.412 s |
 | Redistribute by product | `--no-aqe --repartition 128` | 119.703 s |
+
+**How to read the options:** each row starts with `--partitions 128`. “None” means no additional options, so AQE stays enabled. Settings do not carry over from previous rows.
 
 - **AQE and caching**, each compared with the baseline. AQE reduced 128 tasks to 64 during the ID check. With caching, Spark reused events (`InMemoryTableScan`), but all 2.89 GB of cached data was on disk during the final join. Neither option reduced runtime for this query.
 - **Join strategy.** Both `--join` variants disable automatic broadcast. Replicating only the 500 products changed the catalog join from `SortMergeJoin` to `BroadcastHashJoin` and cut total runtime by 21%. The baseline already broadcast the catalog automatically and could do so for other small tables.
@@ -486,6 +522,8 @@ xychart-beta horizontal
 | 128 (baseline) | 140.786 s | 0 GB |
 | 256 | 135.737 s | 0 GB |
 
+**Shuffle partitions** tells you how many partitions Spark redistributes rows into, not how many files it reads. **Read and compute** covers the full query; **disk spill** is measured only during the ID check.
+
 </details>
 
 During the ID check, Spark spilled 5.66 GB to disk with 8 partitions and 5.55 GB with 32. **With 128 and 256 partitions, that stage had no disk spill.** Moving from 128 to 256 saved about five seconds in this run, a small difference on which to base a default. All ten Parquet outputs in this series matched the original 1,810 groups row by row.
@@ -504,6 +542,8 @@ We added the following options to the distributed `baseline100k` command with `-
 | `--cache` | `InMemoryTableScan` when reusing events within the session. | 12.463 |
 | `--coalesce 1 --partitions 2` | `Coalesce` reduced input to one partition; the following shuffle started with two. | 12.153 |
 | `--repartition 8 --no-aqe` | `hashpartitioning(product_id, 8)` redistributed events by product. | 12.781 |
+
+**Observed plan** describes how Spark executed the operation. **Spark (s)** covers the entire read and computation, not just the step shown in that row.
 
 Forcing a catalog broadcast did not improve on the first timing. Caching events did not improve on the 11.853 s baseline either.
 
@@ -539,9 +579,13 @@ xychart-beta horizontal
 | 0.8 | 80,048,312 | 80,208,432 | 113.0 s | 306.341 s |
 | 1 | 100,000,000 | 100,000,000 | 147.0 s | 350.725 s |
 
+- **`hot_share`** is the probability of forcing a session to use the first order. A value of `0.8` targets about 80% of sessions, not exactly 80% of events.
+- **Events for the top product** counts only interactions with that product. **Rows in the largest partition** also counts any events for other products assigned to the same partition.
+- **Time for that task** measures processing of the largest partition after the first product shuffle. **Full query** includes all stages, with tasks that can run in parallel.
+
 </details>
 
-Task time refers to the task that received the most rows after the first product shuffle. At `hot_share=0.8`, partition 83 contained visits to product 236 plus 160,120 visits to other products. At `hot_share=1`, the other 127 partitions were empty. **The query took 2.89 times as long as the baseline**: only one core could process data in that stage.
+At `hot_share=0.8`, partition 83 contained visits to product 236 plus 160,120 visits to other products. At `hot_share=1`, the other 127 partitions were empty. **The query took 2.89 times as long as the baseline**: only one core could process data in that stage.
 
 The [generator](../src/spark/generate_experiment.py) assigns the first order to a share of sessions, so it also concentrates identified customers. Each sample ran once. This does not isolate the cost of `repartition`. We checked each result independently by recomputing its groups in batches from its input Parquet files.
 
