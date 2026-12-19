@@ -51,23 +51,27 @@ Con **100 millones de eventos y 10 millones de pedidos**, los seis Parquet ocupa
 
 ### Cómo cambia el tiempo al repartir los recursos
 
-Reutilizamos la muestra de 100 millones de eventos y la ejecución Standalone anterior como referencia (A). Cada worker aloja un executor. El tiempo incluye lectura y cálculo; la aceleración se obtiene dividiendo los 394,613 s de A entre el tiempo de cada prueba. La columna *Spill de IDs* solo mide la escritura temporal al comprobar los identificadores de evento.
+Procesamos los mismos 100 millones de eventos con seis configuraciones. Las etiquetas indican **workers × núcleos por worker** y *heap* por executor. Así, **E · 2×4 · 2 GiB** significa dos workers de cuatro núcleos, cada uno con un executor de 2 GiB.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 280
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
 xychart-beta horizontal
-    x-axis "Workers × núcleos y heap por executor" ["A · 2 × 1 · 1 GiB", "B · 2 × 2 · 1 GiB", "C · 2 × 2 · 2 GiB", "D · 4 × 1 · 1 GiB", "E · 2 × 4 · 2 GiB", "F · 4 × 2 · 1 GiB"]
+    x-axis ["A · 2×1 · 1 GiB", "B · 2×2 · 1 GiB", "C · 2×2 · 2 GiB", "D · 4×1 · 1 GiB", "E · 2×4 · 2 GiB", "F · 4×2 · 1 GiB"]
     y-axis "Tiempo de consulta (s)" 0 --> 400
     bar [394.613, 259.610, 229.445, 233.246, 159.186, 169.446]
 ```
 
 <details>
-<summary>Ver tiempos exactos, límites de memoria y escritura en disco</summary>
+<summary>Ver tiempos, aceleración y memoria</summary>
+
+La aceleración se calcula dividiendo el tiempo de A (394,613 s) entre el de cada prueba. Los tiempos incluyen lectura y cálculo. *Spill de IDs* solo mide la escritura temporal en disco al comprobar los IDs de evento.
 
 | Prueba | Workers × núcleos | Heap / executor | Límite / worker | Spill de IDs | Tiempo | Aceleración |
 |---|---:|---:|---:|---:|---:|---:|
@@ -80,7 +84,7 @@ xychart-beta horizontal
 
 </details>
 
-**Dos workers con cuatro núcleos cada uno dieron el menor tiempo** (E). Con los mismos ocho núcleos y 4 GiB de heap total, cuatro workers de dos núcleos tardaron 10 s más (F). Con cuatro núcleos en total, la diferencia entre C y D fue de apenas 4 s.
+**E fue la configuración más rápida: 159,2 s frente a los 394,6 s de A**. Con los mismos ocho núcleos y 4 GiB de heap total, cuatro workers de dos núcleos (F) tardaron 10 s más. Con cuatro núcleos en total, la diferencia entre C y D fue de apenas 4 s.
 
 La memoria también influyó. De B a C mantuvimos los cuatro núcleos y duplicamos el heap de cada executor. La escritura temporal de la comprobación de IDs bajó de 4,73 a 1,11 GB y la consulta tardó 30 s menos.
 
@@ -108,17 +112,19 @@ La referencia de esta serie utiliza 128 particiones de *shuffle*, sin caché y c
 
 #### ¿Cuántas particiones de shuffle convienen?
 
-Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Spark lee los mismos Parquet en 1.844 tareas y después reparte las filas para comprobar los IDs. La escritura temporal en disco se mide solo durante esa comprobación, no en toda la consulta.
+Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Spark lee los mismos Parquet en 1.844 tareas y después reparte las filas para comprobar los IDs.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 240
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
-xychart-beta
-    x-axis "Particiones de shuffle (escritura en disco al comprobar IDs)" ["8 (5,66 GB)", "32 (5,55 GB)", "128 (0 GB)", "256 (0 GB)"]
+xychart-beta horizontal
+    x-axis "Particiones de shuffle" ["8", "32", "128", "256"]
     y-axis "Tiempo de consulta (s)" 0 --> 200
     bar [181.439, 176.671, 140.786, 135.737]
 ```
@@ -135,7 +141,7 @@ xychart-beta
 
 </details>
 
-Con 128 particiones, Spark ya evitó esa escritura. Pasar a 256 ahorró otros cinco segundos en esta ejecución, una diferencia pequeña para elegir un valor por defecto. Los diez Parquet de esta serie coincidieron fila por fila con los 1.810 grupos del resultado original.
+Al comprobar los IDs, Spark escribió en disco 5,66 GB con 8 particiones y 5,55 GB con 32. **Con 128 y 256 particiones no necesitó escribir en disco en esa etapa.** Pasar de 128 a 256 ahorró unos cinco segundos en esta ejecución, una diferencia pequeña para elegir un valor por defecto. Los diez Parquet de esta serie coincidieron fila por fila con los 1.810 grupos del resultado original.
 
 <details>
 <summary>Prueba inicial: planes con 100.000 eventos</summary>
@@ -160,17 +166,19 @@ Forzar el broadcast del catálogo no mejoró la primera medición. Tampoco vimos
 
 Al repartir por `product_id`, las visitas a un producto siempre van a la misma partición. En la prueba pequeña, una de las ocho particiones recibió las 80.356 visitas al producto más popular. ¿Cuánto cuesta ese desequilibrio (*data skew*) a mayor escala?
 
-Probamos la configuración E con 100 millones de eventos, 10 millones de pedidos y semilla 42. En los tres casos forzamos 128 particiones por producto y desactivamos AQE. **La referencia es `hot_share=0`**, no el tiempo de E en la prueba de escalado, donde el plan era distinto.
+Probamos la configuración E con 100 millones de eventos, 10 millones de pedidos y semilla 42. Al subir `hot_share` de 0 a 0.8 y luego a 1, medimos qué porcentaje de filas recibió la mayor partición. La referencia es `hot_share=0`: aquí fijamos 128 particiones por producto y desactivamos AQE, a diferencia de la prueba de escalado.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 240
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
-xychart-beta
-    x-axis "hot_share (porcentaje de filas en la mayor partición)" ["0 (2,4 %)", "0,8 (80,2 %)", "1 (100 %)"]
+xychart-beta horizontal
+    x-axis "Mayor partición" ["2,4 %", "80,2 %", "100 %"]
     y-axis "Tiempo de consulta (s)" 0 --> 400
     bar [121.415, 306.341, 350.725]
 ```
@@ -390,23 +398,27 @@ With **100 million events and 10 million orders**, the six Parquet files occupie
 
 ### How resource allocation affects runtime
 
-We reused the 100-million-event sample and the previous Standalone run as the baseline (A). Each worker hosts one executor. Time includes reading and computation. Speedup is the baseline time of 394.613 s divided by each run's time. *ID spill* measures temporary disk writes during the event ID check only.
+We ran the same 100 million events again. Each label shows the configuration, **workers × cores per worker** and heap per executor. For example, **E · 2×4 · 2 GiB** means two four-core workers, each running one executor with 2 GiB of heap.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 280
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
 xychart-beta horizontal
-    x-axis "Workers × cores and heap per executor" ["A · 2 × 1 · 1 GiB", "B · 2 × 2 · 1 GiB", "C · 2 × 2 · 2 GiB", "D · 4 × 1 · 1 GiB", "E · 2 × 4 · 2 GiB", "F · 4 × 2 · 1 GiB"]
+    x-axis ["A · 2×1 · 1 GiB", "B · 2×2 · 1 GiB", "C · 2×2 · 2 GiB", "D · 4×1 · 1 GiB", "E · 2×4 · 2 GiB", "F · 4×2 · 1 GiB"]
     y-axis "Query time (s)" 0 --> 400
     bar [394.613, 259.610, 229.445, 233.246, 159.186, 169.446]
 ```
 
 <details>
-<summary>View exact times, memory limits and disk spill</summary>
+<summary>View timings, speedup and memory</summary>
+
+Speedup is the time for A (394.613 s) divided by each run’s time. Timings include reading and computation. *ID spill* measures temporary disk writes during the event ID check only.
 
 | Test | Workers × cores | Heap / executor | Limit / worker | ID spill | Time | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
@@ -419,7 +431,7 @@ xychart-beta horizontal
 
 </details>
 
-**Two workers with four cores each recorded the shortest time** (E). With the same eight cores and 4 GiB of total heap, four two-core workers took 10 s longer (F). With four cores in total, C and D differed by only 4 s.
+**E was the fastest configuration: 159.2 s compared with 394.6 s for A**. With the same eight cores and 4 GiB of total heap, four two-core workers (F) took 10 s longer. With four cores in total, C and D differed by only 4 s.
 
 Memory also mattered. From B to C we kept four cores and doubled each executor's heap. Temporary disk writes during the ID check fell from 4.73 to 1.11 GB, and the query finished 30 s sooner.
 
@@ -447,17 +459,19 @@ The baseline for this series uses 128 shuffle partitions, no caching and Adaptiv
 
 #### How many shuffle partitions?
 
-Only `--partitions` changes here. With AQE off and no explicit repartitioning by product, Spark reads the same Parquet files in 1,844 tasks and then redistributes the rows to check event IDs. Disk spill is measured only during that check, not across the entire query.
+Only `--partitions` changes here. With AQE off and no explicit repartitioning by product, Spark reads the same Parquet files in 1,844 tasks and then redistributes the rows to check event IDs.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 240
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
-xychart-beta
-    x-axis "Shuffle partitions (disk spill during ID checks)" ["8 (5.66 GB)", "32 (5.55 GB)", "128 (0 GB)", "256 (0 GB)"]
+xychart-beta horizontal
+    x-axis "Shuffle partitions" ["8", "32", "128", "256"]
     y-axis "Query time (s)" 0 --> 200
     bar [181.439, 176.671, 140.786, 135.737]
 ```
@@ -474,7 +488,7 @@ xychart-beta
 
 </details>
 
-At 128 partitions, Spark already avoided spilling during the check. Moving to 256 saved another five seconds in this run, a small difference on which to base a default. All ten Parquet outputs in this series matched the original 1,810 groups row by row.
+During the ID check, Spark spilled 5.66 GB to disk with 8 partitions and 5.55 GB with 32. **With 128 and 256 partitions, that stage had no disk spill.** Moving from 128 to 256 saved about five seconds in this run, a small difference on which to base a default. All ten Parquet outputs in this series matched the original 1,810 groups row by row.
 
 <details>
 <summary>Initial test: plans with 100,000 events</summary>
@@ -499,17 +513,19 @@ Forcing a catalog broadcast did not improve on the first timing. Caching events 
 
 Partitioning by `product_id` sends all visits to the same product to one partition. In the small test, one of eight partitions received all 80,356 visits to the most popular product. How much does that imbalance (*data skew*) cost at scale?
 
-We used configuration E with 100 million events, 10 million orders and seed 42. All three runs used 128 explicit product partitions with AQE disabled. **The baseline is `hot_share=0`**, not the time for E in the scaling test, which used a different plan.
+We used configuration E with 100 million events, 10 million orders and seed 42. As we raised `hot_share` from 0 to 0.8 and then to 1, we measured the share of rows in the largest partition. The baseline is `hot_share=0`: unlike the scaling test, these runs used 128 explicit product partitions with AQE disabled.
 
 ```mermaid
 ---
 config:
+  xyChart:
+    height: 240
   themeVariables:
     xyChart:
       backgroundColor: transparent
 ---
-xychart-beta
-    x-axis "hot_share (share of rows in the largest partition)" ["0 (2.4%)", "0.8 (80.2%)", "1 (100%)"]
+xychart-beta horizontal
+    x-axis "Largest partition" ["2.4%", "80.2%", "100%"]
     y-axis "Query time (s)" 0 --> 400
     bar [121.415, 306.341, 350.725]
 ```
