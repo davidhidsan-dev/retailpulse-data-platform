@@ -28,7 +28,7 @@ flowchart TD
     batch --> staging[dbt staging views]
     events --> staging
     staging --> marts[dbt marts]
-    silver --> spark[Local PySpark]
+    silver --> spark["Local PySpark or Spark Standalone"]
     es --> spark
     spark --> summary[Purchase activity Parquet]
 
@@ -69,7 +69,9 @@ Las [validaciones](data_quality.md) guardan los motivos en `rejection_reason` y 
 ## ES — Dos usos de silver
 
 - **[PostgreSQL y dbt](warehouse_model.md).** La carga reemplaza las seis tablas batch de `warehouse_source` y añade los eventos nuevos por `event_id`. Las vistas de staging fijan los tipos. Los marts permiten consultar líneas de venta, stock, eventos y sesiones junto con las dimensiones de cliente, producto y fecha.
-- **[PySpark local](spark_local.md).** Lee una carga batch y los lotes de eventos elegidos directamente desde silver. Si el cliente 7 pagó el libro 42 antes de volver a verlo, esa visita cuenta una vez como actividad posterior a la compra. El resumen por día UTC, categoría, acción e historial se guarda en `data/analytics/purchase_activity/`.
+- **PySpark.** Lee una carga batch y los lotes de eventos elegidos directamente desde silver. Si el cliente 7 pagó el libro 42 antes de volver a verlo, esa visita cuenta una vez como actividad posterior a la compra. El resumen por día UTC, categoría, acción e historial se guarda en `data/analytics/purchase_activity/`.
+
+La misma consulta se puede ejecutar de dos formas. En [modo local](spark_local.md), Spark usa dos hilos de un mismo proceso. Con [Spark Standalone](spark_standalone.md), reparte las tareas entre varios workers en Docker. Ambos modos leen los mismos archivos y generan el mismo resumen.
 
 ---
 
@@ -102,4 +104,6 @@ In the [Kafka cluster](streaming.md), consumers in a group share the three parti
 ## EN — Two uses of silver
 
 - **[PostgreSQL and dbt](warehouse_model.md).** The loader replaces the six batch tables in `warehouse_source` and appends new events by `event_id`. Staging views define the types. The marts expose sales lines, stock, events and sessions alongside customer, product and date dimensions.
-- **[Local PySpark](spark_local.md).** It reads one batch snapshot and the selected event runs directly from silver. If customer 7 paid for book 42 before viewing it again, that visit counts once as activity after purchase. The summary by UTC day, category, action and purchase history goes to `data/analytics/purchase_activity/`.
+- **PySpark.** It reads one batch snapshot and the selected event runs directly from silver. If customer 7 paid for book 42 before viewing it again, that visit counts once as activity after purchase. The summary by UTC day, category, action and purchase history goes to `data/analytics/purchase_activity/`.
+
+The same query can run in two ways. In [local mode](spark_local.md), Spark uses two threads in one process. With [Spark Standalone](spark_standalone.md), it splits the work across multiple workers in Docker. Both modes read the same files and produce the same summary.

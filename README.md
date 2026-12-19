@@ -16,9 +16,11 @@ El proyecto se ejecuta en local con datos sintéticos. Python genera una tienda 
 |---|---|
 | ¿Qué productos incluye un pedido y qué importe corresponde a cada línea? | `fact_sales` en el [warehouse de PostgreSQL y dbt](docs/warehouse_model.md). |
 | ¿Cuántas sesiones incluyen al menos una acción de añadir al carrito? | `fact_web_sessions`, a partir de los [eventos de Kafka](docs/streaming.md). |
-| Cuando alguien consulta un producto, ¿ya lo había comprado? | [PySpark local](docs/spark_local.md) cruza los eventos con los pagos anteriores del mismo cliente y producto. |
+| Cuando alguien consulta un producto, ¿ya lo había comprado? | [PySpark](docs/spark_local.md) cruza los eventos con los pagos anteriores del mismo cliente y producto. |
 
 Por ejemplo, si un cliente compra dos veces el mismo libro y después vuelve a consultar su ficha, el resultado es **una visita con compra previa**. El análisis cuenta eventos, no combinaciones de visitas y pedidos.
+
+Con **100 millones de eventos sintéticos**, Spark en local y [Spark Standalone](docs/spark_standalone.md) produjeron el mismo resumen. En otra prueba, con un millón de eventos, detuvimos un worker en plena ejecución. El otro completó la consulta sin que cambiara el resultado.
 
 ## Stack tecnológico
 
@@ -29,9 +31,9 @@ Por ejemplo, si un cliente compra dos veces el mismo libro y después vuelve a c
 | Python y pandas | Extraen los datos, aplican las reglas de calidad y registran los rechazos y sus motivos. |
 | Parquet y PyArrow | Conservan los tipos en el lake local: `bronze` guarda los datos sin validar y `silver` los aprobados. |
 | SQL y dbt | Construyen y prueban las dimensiones y tablas de hechos del warehouse. |
-| Apache Spark (PySpark) | Cruza visitas y pagos desde `silver`, en local o en un [clúster Standalone con Docker](docs/spark_standalone.md), sin cargar el warehouse. |
+| Apache Spark (PySpark) | Cruza visitas y pagos directamente desde `silver`, sin pasar por el warehouse. |
 | Apache Airflow | Orquesta el batch y permite revisar los logs y reintentos de cada tarea. |
-| Docker Compose | Levanta PostgreSQL, Airflow y el clúster local de tres brokers Kafka. |
+| Docker Compose | Levanta PostgreSQL, Airflow y los clústeres locales de Kafka y Spark. |
 | pytest y GitHub Actions | pytest comprueba el comportamiento del pipeline. GitHub Actions ejecuta las pruebas y audita las dependencias. |
 
 ## Primera ejecución

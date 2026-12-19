@@ -16,9 +16,11 @@ The project runs locally on synthetic data. By default, Python generates a store
 |---|---|
 | Which products are in an order and how much is each line worth? | `fact_sales` in the [PostgreSQL and dbt warehouse](docs/warehouse_model.md). |
 | How many sessions include at least one add-to-cart action? | `fact_web_sessions`, built from [Kafka events](docs/streaming.md). |
-| When someone views a product, have they bought it before? | [Local PySpark](docs/spark_local.md) matches events to earlier payments for the same customer and product. |
+| When someone views a product, have they bought it before? | [PySpark](docs/spark_local.md) matches events to earlier payments for the same customer and product. |
 
 For example, if a customer buys the same book twice and then visits its product page, the result is **one view after a purchase**. The analysis counts events, not combinations of views and orders.
+
+With **100 million synthetic events**, local Spark and [Spark Standalone](docs/spark_standalone.md) produced the same summary. In a separate test with one million events, we stopped one worker mid-query. The other worker finished the query with the same result.
 
 ## Technology stack
 
@@ -29,9 +31,9 @@ For example, if a customer buys the same book twice and then visits its product 
 | Python and pandas | Extract data, apply quality rules and record rejected rows with their reasons. |
 | Parquet and PyArrow | Preserve data types in the local lake: `bronze` holds data before validation and `silver` holds approved records. |
 | SQL and dbt | Build and test warehouse dimensions and fact tables. |
-| Apache Spark (PySpark) | Matches visits to payments directly from `silver`, locally or on a [Standalone cluster in Docker](docs/spark_standalone.md), without a warehouse load. |
+| Apache Spark (PySpark) | Matches visits to payments directly from `silver`, bypassing the warehouse. |
 | Apache Airflow | Orchestrates the batch pipeline and tracks logs and retries for each task. |
-| Docker Compose | Starts PostgreSQL, Airflow and the local three-broker Kafka cluster. |
+| Docker Compose | Starts PostgreSQL, Airflow and the local Kafka and Spark clusters. |
 | pytest and GitHub Actions | pytest checks pipeline behavior. GitHub Actions runs the tests and audits dependencies. |
 
 ## First run

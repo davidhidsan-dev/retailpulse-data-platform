@@ -22,7 +22,8 @@ El [modelo dbt](warehouse_model.md) no conserva versiones históricas de las dim
 - **Almacenamiento.** Los archivos del lake y la auditoría comparten el sistema de archivos local. No hay catálogo, permisos gestionados por capa, versionado de objetos ni bloqueo entre procesos. Consulta [qué se reemplaza en cada paso](idempotency.md) antes de repetir una ejecución.
 - **Kafka.** Se puede detener un broker para observar la recuperación, pero los tres comparten el mismo equipo. No hay protección frente a la pérdida de ese equipo. El consumidor procesa lotes finitos y los mensajes se pierden al eliminar los contenedores.
 - **Airflow.** El modo `standalone` permite revisar cada tarea del batch. No hay recuperación automática de fechas atrasadas, alertas externas, garantías de plazo (SLA) ni gestión de usuarios y secretos de producción.
-- **[PySpark](spark_local.md).** `local[2]` ejecuta hasta dos tareas a la vez en un solo equipo. El resumen debe caber en memoria; para comparar con pandas también deben caber las entradas. Los tiempos dependen de la máquina y del volumen elegido. No miden el rendimiento de un clúster.
+- **[PySpark](spark_local.md).** Tanto en local como en el clúster, el resumen final debe caber en la memoria del proceso que reúne los resultados. Para comparar con pandas, también deben caber los datos de entrada.
+- **[Spark Standalone](spark_standalone.md).** Todos los workers comparten el procesador, la memoria y el disco de un mismo equipo. Los tiempos no indican cuánto se ganaría al añadir máquinas independientes. Si se detiene un worker, otro puede retomar sus tareas. Si falla el equipo, se detiene todo el clúster.
 
 ---
 
@@ -48,4 +49,5 @@ The [dbt model](warehouse_model.md) does not keep historical versions of dimensi
 - **Storage.** Lake files and audit records share the local filesystem. There is no catalog, managed per-layer access, object versioning or cross-process locking. Check [what each step replaces](idempotency.md) before rerunning it.
 - **Kafka.** Stopping a broker demonstrates recovery, but all three share a host. They cannot protect against loss of that host. The consumer handles finite batches and removing the containers discards the messages.
 - **Airflow.** The `standalone` setup lets you inspect individual batch tasks. There is no automatic catchup, external alerting, service-level agreement (SLA) or production management of users and secrets.
-- **[PySpark](spark_local.md).** `local[2]` runs up to two tasks at a time on one machine. The summary must fit in memory; comparing with pandas requires the inputs to fit too. Timings depend on the machine and data volume. They do not measure cluster performance.
+- **[PySpark](spark_local.md).** Whether Spark runs locally or on the cluster, the process that collects the results needs enough memory for the final summary. A comparison with pandas also requires the input data to fit in memory.
+- **[Spark Standalone](spark_standalone.md).** All workers share one machine's CPU, memory and disk. The timings cannot predict the benefit of adding separate machines. If one worker stops, another can take over its tasks. If the machine fails, the entire cluster stops.
