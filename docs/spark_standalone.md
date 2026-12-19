@@ -54,6 +54,12 @@ Con **100 millones de eventos y 10 millones de pedidos**, los seis Parquet ocupa
 Reutilizamos la muestra de 100 millones de eventos y la ejecución Standalone anterior como referencia (A). Cada worker aloja un executor. El tiempo incluye lectura y cálculo; la aceleración se obtiene dividiendo los 394,613 s de A entre el tiempo de cada prueba. La columna *Spill de IDs* solo mide la escritura temporal al comprobar los identificadores de evento.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta horizontal
     x-axis "Workers × núcleos y heap por executor" ["A · 2 × 1 · 1 GiB", "B · 2 × 2 · 1 GiB", "C · 2 × 2 · 2 GiB", "D · 4 × 1 · 1 GiB", "E · 2 × 4 · 2 GiB", "F · 4 × 2 · 1 GiB"]
     y-axis "Tiempo de consulta (s)" 0 --> 400
@@ -105,6 +111,12 @@ La referencia de esta serie utiliza 128 particiones de *shuffle*, sin caché y c
 Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Spark lee los mismos Parquet en 1.844 tareas y después reparte las filas para comprobar los IDs. La escritura temporal en disco se mide solo durante esa comprobación, no en toda la consulta.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta
     x-axis "Particiones de shuffle (escritura en disco al comprobar IDs)" ["8 (5,66 GB)", "32 (5,55 GB)", "128 (0 GB)", "256 (0 GB)"]
     y-axis "Tiempo de consulta (s)" 0 --> 200
@@ -151,6 +163,12 @@ Al repartir por `product_id`, las visitas a un producto siempre van a la misma p
 Probamos la configuración E con 100 millones de eventos, 10 millones de pedidos y semilla 42. En los tres casos forzamos 128 particiones por producto y desactivamos AQE. **La referencia es `hot_share=0`**, no el tiempo de E en la prueba de escalado, donde el plan era distinto.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta
     x-axis "hot_share (porcentaje de filas en la mayor partición)" ["0 (2,4 %)", "0,8 (80,2 %)", "1 (100 %)"]
     y-axis "Tiempo de consulta (s)" 0 --> 400
@@ -375,6 +393,12 @@ With **100 million events and 10 million orders**, the six Parquet files occupie
 We reused the 100-million-event sample and the previous Standalone run as the baseline (A). Each worker hosts one executor. Time includes reading and computation. Speedup is the baseline time of 394.613 s divided by each run's time. *ID spill* measures temporary disk writes during the event ID check only.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta horizontal
     x-axis "Workers × cores and heap per executor" ["A · 2 × 1 · 1 GiB", "B · 2 × 2 · 1 GiB", "C · 2 × 2 · 2 GiB", "D · 4 × 1 · 1 GiB", "E · 2 × 4 · 2 GiB", "F · 4 × 2 · 1 GiB"]
     y-axis "Query time (s)" 0 --> 400
@@ -426,6 +450,12 @@ The baseline for this series uses 128 shuffle partitions, no caching and Adaptiv
 Only `--partitions` changes here. With AQE off and no explicit repartitioning by product, Spark reads the same Parquet files in 1,844 tasks and then redistributes the rows to check event IDs. Disk spill is measured only during that check, not across the entire query.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta
     x-axis "Shuffle partitions (disk spill during ID checks)" ["8 (5.66 GB)", "32 (5.55 GB)", "128 (0 GB)", "256 (0 GB)"]
     y-axis "Query time (s)" 0 --> 200
@@ -472,6 +502,12 @@ Partitioning by `product_id` sends all visits to the same product to one partiti
 We used configuration E with 100 million events, 10 million orders and seed 42. All three runs used 128 explicit product partitions with AQE disabled. **The baseline is `hot_share=0`**, not the time for E in the scaling test, which used a different plan.
 
 ```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      backgroundColor: transparent
+---
 xychart-beta
     x-axis "hot_share (share of rows in the largest partition)" ["0 (2.4%)", "0.8 (80.2%)", "1 (100%)"]
     y-axis "Query time (s)" 0 --> 400
