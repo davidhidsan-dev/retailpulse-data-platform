@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="362" viewBox="0 0 840 362" xml:lang="es" role="img" aria-labelledby="title desc">
+  <title id="title">Tiempo de consulta por configuración · 100 millones de eventos</title>
+  <desc id="desc">Con dos workers de cuatro núcleos y 2 GiB por executor, E tardó 159,2 s frente a los 394,6 s de A.</desc>
+  <rect width="840" height="362" fill="#f8fafc"/>
+  <g font-family="Segoe UI, Arial, sans-serif" style="font-variant-numeric:tabular-nums">
+    <text x="24" y="36" font-size="22" font-weight="700" fill="#142d48" text-anchor="start">Tiempo de consulta por configuración · 100 millones de eventos</text>
+    <rect x="24" y="89" width="792" height="1" fill="#c7d4e0"/>
+    <text x="24" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Workers × núcleos</text>
+    <text x="188" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Heap / executor</text>
+    <text x="346" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Lectura y cálculo</text>
+    <text x="816" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="end">Frente a A</text>
+    <text x="24" y="122" font-size="18" font-weight="700" fill="#142d48" text-anchor="start">A</text>
+    <text x="121" y="122" font-size="18" font-weight="500" fill="#142d48" text-anchor="middle">2 × 1</text>
+    <text x="249" y="122" font-size="17" font-weight="500" fill="#142d48" text-anchor="middle">1 GiB</text>
+    <rect x="346" y="106" width="299.91" height="20" fill="#3269af"/>
+    <text x="656" y="122" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">394,6 s</text>
+    <text x="816" y="122" font-size="18" font-weight="500" fill="#142d48" text-anchor="end">1,00×</text>
+    <text x="24" y="164" font-size="18" font-weight="700" fill="#142d48" text-anchor="start">B</text>
+    <text x="121" y="164" font-size="18" font-weight="500" fill="#142d48" text-anchor="middle">2 × 2</text>
+    <text x="249" y="164" font-size="17" font-weight="500" fill="#142d48" text-anchor="middle">1 GiB</text>
+    <rect x="346" y="148" width="197.3" height="20" fill="#3269af"/>
+    <text x="553" y="164" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">259,6 s</text>
+    <text x="816" y="164" font-size="18" font-weight="500" fill="#142d48" text-anchor="end">1,52×</text>
+    <text x="24" y="206" font-size="18" font-weight="700" fill="#142d48" text-anchor="start">C</text>
+    <text x="121" y="206" font-size="18" font-weight="500" fill="#142d48" text-anchor="middle">2 × 2</text>
+    <text x="249" y="206" font-size="17" font-weight="500" fill="#142d48" text-anchor="middle">2 GiB</text>
+    <rect x="346" y="190" width="174.38" height="20" fill="#3269af"/>
+    <text x="530" y="206" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">229,4 s</text>
+    <text x="816" y="206" font-size="18" font-weight="500" fill="#142d48" text-anchor="end">1,72×</text>
+    <text x="24" y="248" font-size="18" font-weight="700" fill="#142d48" text-anchor="start">D</text>
+    <text x="121" y="248" font-size="18" font-weight="500" fill="#142d48" text-anchor="middle">4 × 1</text>
+    <text x="249" y="248" font-size="17" font-weight="500" fill="#142d48" text-anchor="middle">1 GiB</text>
+    <rect x="346" y="232" width="177.27" height="20" fill="#3269af"/>
+    <text x="533" y="248" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">233,2 s</text>
+    <text x="816" y="248" font-size="18" font-weight="500" fill="#142d48" text-anchor="end">1,69×</text>
+    <rect x="14" y="264" width="812" height="40" fill="#e4f6ef"/>
+    <text x="24" y="290" font-size="18" font-weight="700" fill="#007569" text-anchor="start">E</text>
+    <text x="121" y="290" font-size="18" font-weight="500" fill="#007569" text-anchor="middle">2 × 4</text>
+    <text x="249" y="290" font-size="17" font-weight="500" fill="#007569" text-anchor="middle">2 GiB</text>
+    <rect x="346" y="274" width="120.98" height="20" fill="#007569"/>
+    <text x="477" y="290" font-size="17" font-weight="700" fill="#007569" text-anchor="start">159,2 s</text>
+    <text x="816" y="290" font-size="18" font-weight="700" fill="#007569" text-anchor="end">2,48×</text>
+    <text x="24" y="332" font-size="18" font-weight="700" fill="#142d48" text-anchor="start">F</text>
+    <text x="121" y="332" font-size="18" font-weight="500" fill="#142d48" text-anchor="middle">4 × 2</text>
+    <text x="249" y="332" font-size="17" font-weight="500" fill="#142d48" text-anchor="middle">1 GiB</text>
+    <rect x="346" y="316" width="128.78" height="20" fill="#3269af"/>
+    <text x="485" y="332" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">169,4 s</text>
+    <text x="816" y="332" font-size="18" font-weight="500" fill="#142d48" text-anchor="end">2,33×</text>
+  </g>
+</svg>

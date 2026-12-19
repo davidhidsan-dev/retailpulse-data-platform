@@ -53,6 +53,11 @@ Con **100 millones de eventos y 10 millones de pedidos**, los seis Parquet ocupa
 
 Reutilizamos la muestra de 100 millones de eventos y la ejecución Standalone anterior como referencia (A). Cada worker aloja un executor. El tiempo incluye lectura y cálculo; la aceleración se obtiene dividiendo los 394,613 s de A entre el tiempo de cada prueba. La columna *Spill de IDs* solo mide la escritura temporal al comprobar los identificadores de evento.
 
+![Con dos workers de cuatro núcleos y 2 GiB por executor, E tardó 159,2 s frente a los 394,6 s de A.](assets/spark/resources-es.svg)
+
+<details>
+<summary>Ver tiempos exactos, límites de memoria y escritura en disco</summary>
+
 | Prueba | Workers × núcleos | Heap / executor | Límite / worker | Spill de IDs | Tiempo | Aceleración |
 |---|---:|---:|---:|---:|---:|---:|
 | A | 2 × 1 | 1 GiB | 2 GiB | 1,30 GB | 394,613 s | 1,00× |
@@ -61,6 +66,8 @@ Reutilizamos la muestra de 100 millones de eventos y la ejecución Standalone an
 | D | 4 × 1 | 1 GiB | 2 GiB | 1,30 GB | 233,246 s | 1,69× |
 | E | 2 × 4 | 2 GiB | 3 GiB | 1,13 GB | 159,186 s | 2,48× |
 | F | 4 × 2 | 1 GiB | 2 GiB | 4,74 GB | 169,446 s | 2,33× |
+
+</details>
 
 **Dos workers con cuatro núcleos cada uno dieron el menor tiempo** (E). Con los mismos ocho núcleos y 4 GiB de heap total, cuatro workers de dos núcleos tardaron 10 s más (F). Con cuatro núcleos en total, la diferencia entre C y D fue de apenas 4 s.
 
@@ -90,7 +97,12 @@ La referencia de esta serie utiliza 128 particiones de *shuffle*, sin caché y c
 
 #### ¿Cuántas particiones de shuffle convienen?
 
-Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Spark lee los mismos Parquet en 1.844 tareas y después reparte las filas para comprobar los IDs. La última columna mide la escritura temporal en disco de esa comprobación, no de toda la consulta.
+Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Spark lee los mismos Parquet en 1.844 tareas y después reparte las filas para comprobar los IDs. La escritura temporal en disco se mide solo durante esa comprobación, no en toda la consulta.
+
+![Con 8 particiones, la consulta tardó 181,4 s y el control de IDs escribió 5,66 GB en disco. Con 128 y 256, ese control no escribió en disco.](assets/spark/shuffle-es.svg)
+
+<details>
+<summary>Ver mediciones por número de particiones</summary>
 
 | Particiones de shuffle | Lectura y cálculo | Escritura temporal al comprobar IDs |
 |---:|---:|---:|
@@ -98,6 +110,8 @@ Aquí solo cambia `--partitions`. Sin AQE ni reparto explícito por producto, Sp
 | 32 | 176,671 s | 5,55 GB |
 | 128 (referencia) | 140,786 s | 0 GB |
 | 256 | 135,737 s | 0 GB |
+
+</details>
 
 Con 128 particiones, Spark ya evitó esa escritura. Pasar a 256 ahorró otros cinco segundos en esta ejecución, una diferencia pequeña para elegir un valor por defecto. Los diez Parquet de esta serie coincidieron fila por fila con los 1.810 grupos del resultado original.
 
@@ -124,13 +138,20 @@ Forzar el broadcast del catálogo no mejoró la primera medición. Tampoco vimos
 
 Al repartir por `product_id`, las visitas a un producto siempre van a la misma partición. En la prueba pequeña, una de las ocho particiones recibió las 80.356 visitas al producto más popular. ¿Cuánto cuesta ese desequilibrio (*data skew*) a mayor escala?
 
-Probamos la configuración E con 100 millones de eventos, 10 millones de pedidos y semilla 42. En los tres casos forzamos 128 particiones por producto y desactivamos AQE. **La referencia es la primera fila de esta tabla**, no el tiempo de E en la prueba de escalado, donde el plan era distinto.
+Probamos la configuración E con 100 millones de eventos, 10 millones de pedidos y semilla 42. En los tres casos forzamos 128 particiones por producto y desactivamos AQE. **La referencia es `hot_share=0`**, no el tiempo de E en la prueba de escalado, donde el plan era distinto.
+
+![La mayor partición pasó del 2,4 % al 100 % de las filas. El tiempo de consulta pasó de 121,4 a 350,7 segundos.](assets/spark/skew-es.svg)
+
+<details>
+<summary>Ver recuentos exactos y tiempos por tarea y consulta</summary>
 
 | `hot_share` | Eventos del producto más popular | Filas en la mayor partición | Tiempo de esa tarea | Consulta completa |
 |---:|---:|---:|---:|---:|
 | 0 | 205.408 | 2.400.424 | 7,0 s | 121,415 s |
 | 0,8 | 80.048.312 | 80.208.432 | 113,0 s | 306,341 s |
 | 1 | 100.000.000 | 100.000.000 | 147,0 s | 350,725 s |
+
+</details>
 
 La tarea medida es la que más filas recibió tras el primer reparto por producto. Con `hot_share=0.8`, la partición 83 reunió las visitas al producto 236 y otras 160.120 visitas a productos distintos. Con `hot_share=1`, las otras 127 particiones quedaron vacías. **La consulta tardó 2,89 veces lo que tardó la referencia**: en esa etapa solo un núcleo podía procesar los datos.
 
@@ -338,6 +359,11 @@ With **100 million events and 10 million orders**, the six Parquet files occupie
 
 We reused the 100-million-event sample and the previous Standalone run as the baseline (A). Each worker hosts one executor. Time includes reading and computation. Speedup is the baseline time of 394.613 s divided by each run's time. *ID spill* measures temporary disk writes during the event ID check only.
 
+![With two four-core workers and 2 GiB per executor, E took 159.2 s compared with 394.6 s for A.](assets/spark/resources-en.svg)
+
+<details>
+<summary>View exact times, memory limits and disk spill</summary>
+
 | Test | Workers × cores | Heap / executor | Limit / worker | ID spill | Time | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
 | A | 2 × 1 | 1 GiB | 2 GiB | 1.30 GB | 394.613 s | 1.00× |
@@ -346,6 +372,8 @@ We reused the 100-million-event sample and the previous Standalone run as the ba
 | D | 4 × 1 | 1 GiB | 2 GiB | 1.30 GB | 233.246 s | 1.69× |
 | E | 2 × 4 | 2 GiB | 3 GiB | 1.13 GB | 159.186 s | 2.48× |
 | F | 4 × 2 | 1 GiB | 2 GiB | 4.74 GB | 169.446 s | 2.33× |
+
+</details>
 
 **Two workers with four cores each recorded the shortest time** (E). With the same eight cores and 4 GiB of total heap, four two-core workers took 10 s longer (F). With four cores in total, C and D differed by only 4 s.
 
@@ -375,7 +403,12 @@ The baseline for this series uses 128 shuffle partitions, no caching and Adaptiv
 
 #### How many shuffle partitions?
 
-Only `--partitions` changes here. With AQE off and no explicit repartitioning by product, Spark reads the same Parquet files in 1,844 tasks and then redistributes the rows to check event IDs. The last column measures disk spill during that check, not the entire query.
+Only `--partitions` changes here. With AQE off and no explicit repartitioning by product, Spark reads the same Parquet files in 1,844 tasks and then redistributes the rows to check event IDs. Disk spill is measured only during that check, not across the entire query.
+
+![With 8 partitions, the query took 181.4 s and ID checks spilled 5.66 GB to disk. With 128 and 256, the checks had no disk spill.](assets/spark/shuffle-en.svg)
+
+<details>
+<summary>View measurements by partition count</summary>
 
 | Shuffle partitions | Read and compute | Disk spill during ID checks |
 |---:|---:|---:|
@@ -383,6 +416,8 @@ Only `--partitions` changes here. With AQE off and no explicit repartitioning by
 | 32 | 176.671 s | 5.55 GB |
 | 128 (baseline) | 140.786 s | 0 GB |
 | 256 | 135.737 s | 0 GB |
+
+</details>
 
 At 128 partitions, Spark already avoided spilling during the check. Moving to 256 saved another five seconds in this run, a small difference on which to base a default. All ten Parquet outputs in this series matched the original 1,810 groups row by row.
 
@@ -409,13 +444,20 @@ Forcing a catalog broadcast did not improve on the first timing. Caching events 
 
 Partitioning by `product_id` sends all visits to the same product to one partition. In the small test, one of eight partitions received all 80,356 visits to the most popular product. How much does that imbalance (*data skew*) cost at scale?
 
-We used configuration E with 100 million events, 10 million orders and seed 42. All three runs used 128 explicit product partitions with AQE disabled. **The baseline is the first row below**, not the time for E in the scaling test, which used a different plan.
+We used configuration E with 100 million events, 10 million orders and seed 42. All three runs used 128 explicit product partitions with AQE disabled. **The baseline is `hot_share=0`**, not the time for E in the scaling test, which used a different plan.
+
+![The largest partition grew from 2.4% to 100% of rows. Query time rose from 121.4 to 350.7 seconds.](assets/spark/skew-en.svg)
+
+<details>
+<summary>View exact counts, task times and query times</summary>
 
 | `hot_share` | Events for the top product | Rows in the largest partition | Time for that task | Full query |
 |---:|---:|---:|---:|---:|
 | 0 | 205,408 | 2,400,424 | 7.0 s | 121.415 s |
 | 0.8 | 80,048,312 | 80,208,432 | 113.0 s | 306.341 s |
 | 1 | 100,000,000 | 100,000,000 | 147.0 s | 350.725 s |
+
+</details>
 
 Task time refers to the task that received the most rows after the first product shuffle. At `hot_share=0.8`, partition 83 contained visits to product 236 plus 160,120 visits to other products. At `hot_share=1`, the other 127 partitions were empty. **The query took 2.89 times as long as the baseline**: only one core could process data in that stage.
 

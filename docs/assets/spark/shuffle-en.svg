@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="275" viewBox="0 0 840 275" xml:lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Shuffle partitions · 100 million events</title>
+  <desc id="desc">With 8 partitions, the query took 181.4 s and ID checks spilled 5.66 GB to disk. With 128 and 256, the checks had no disk spill.</desc>
+  <rect width="840" height="275" fill="#f8fafc"/>
+  <g font-family="Segoe UI, Arial, sans-serif" style="font-variant-numeric:tabular-nums">
+    <text x="24" y="36" font-size="22" font-weight="700" fill="#142d48" text-anchor="start">Shuffle partitions · 100 million events</text>
+    <rect x="24" y="89" width="792" height="1" fill="#c7d4e0"/>
+    <text x="24" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Partitions</text>
+    <text x="147" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Read and compute</text>
+    <text x="503" y="76" font-size="16" font-weight="600" fill="#465e74" text-anchor="start">Disk spill during ID checks</text>
+    <text x="73" y="123" font-size="18" font-weight="600" fill="#142d48" text-anchor="middle">8</text>
+    <rect x="147" y="107" width="237.69" height="20" fill="#3269af"/>
+    <text x="395" y="123" font-size="17" font-weight="400" fill="#142d48" text-anchor="start">181.4 s</text>
+    <rect x="503" y="107" width="215.08" height="20" fill="#be541a"/>
+    <text x="728" y="123" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">5.66 GB</text>
+    <text x="73" y="165" font-size="18" font-weight="600" fill="#142d48" text-anchor="middle">32</text>
+    <rect x="147" y="149" width="231.44" height="20" fill="#3269af"/>
+    <text x="388" y="165" font-size="17" font-weight="400" fill="#142d48" text-anchor="start">176.7 s</text>
+    <rect x="503" y="149" width="210.9" height="20" fill="#be541a"/>
+    <text x="724" y="165" font-size="17" font-weight="500" fill="#142d48" text-anchor="start">5.55 GB</text>
+    <text x="73" y="207" font-size="18" font-weight="600" fill="#142d48" text-anchor="middle">128</text>
+    <rect x="147" y="191" width="184.43" height="20" fill="#3269af"/>
+    <text x="341" y="207" font-size="17" font-weight="400" fill="#142d48" text-anchor="start">140.8 s</text>
+    <text x="513" y="207" font-size="17" font-weight="700" fill="#007569" text-anchor="start">0 GB</text>
+    <text x="73" y="249" font-size="18" font-weight="600" fill="#142d48" text-anchor="middle">256</text>
+    <rect x="147" y="233" width="177.82" height="20" fill="#3269af"/>
+    <text x="335" y="249" font-size="17" font-weight="400" fill="#142d48" text-anchor="start">135.7 s</text>
+    <text x="513" y="249" font-size="17" font-weight="700" fill="#007569" text-anchor="start">0 GB</text>
+  </g>
+</svg>
