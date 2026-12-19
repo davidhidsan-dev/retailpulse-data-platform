@@ -1,0 +1,68 @@
+name: retailpulse-spark
+
+services:
+  spark-master:
+    image: retailpulse-spark:local
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    command: spark-class org.apache.spark.deploy.master.Master --host spark-master
+    environment:
+      SPARK_DAEMON_MEMORY: 512m
+    ports:
+      - "127.0.0.1:8082:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8080/json/', timeout=3)"]
+      interval: 5s
+      retries: 12
+
+  spark-worker:
+    image: retailpulse-spark:local
+    pull_policy: never
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    deploy:
+      replicas: ${SPARK_WORKERS:-2}
+    cpus: ${SPARK_WORKER_CORES:-1}
+    mem_limit: ${SPARK_WORKER_LIMIT:-2g}
+    environment:
+      SPARK_DAEMON_MEMORY: 512m
+    command: >-
+      spark-class org.apache.spark.deploy.worker.Worker
+      --cores ${SPARK_WORKER_CORES:-1} --memory ${SPARK_EXECUTOR_MEMORY:-1g}
+      spark://spark-master:7077
+    volumes:
+      - ./data:/app/data:ro
+      - experiments:/experiments:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8081/json/', timeout=3)"]
+      interval: 5s
+      retries: 12
+
+  spark-driver:
+    image: retailpulse-spark:local
+    pull_policy: never
+    depends_on:
+      spark-worker:
+        condition: service_healthy
+    command: sleep infinity
+    environment:
+      SPARK_MASTER_URL: spark://spark-master:7077
+      PYSPARK_SUBMIT_ARGS: >-
+        --driver-memory ${SPARK_DRIVER_MEMORY:-1g}
+        --executor-memory ${SPARK_EXECUTOR_MEMORY:-1g}
+        --conf spark.driver.host=spark-driver
+        --conf spark.driver.bindAddress=0.0.0.0
+        pyspark-shell
+    ports:
+      - "127.0.0.1:4040:4040"
+    volumes:
+      - ./src:/app/src:ro
+      - ./tests:/app/tests:ro
+      - ./data:/app/data:ro
+      - ./data/analytics:/app/data/analytics
+      - experiments:/experiments
+
+volumes:
+  experiments:

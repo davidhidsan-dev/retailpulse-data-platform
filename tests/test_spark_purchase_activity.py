@@ -6,10 +6,9 @@ import pytest
 pytest.importorskip("pyspark", reason="optional local Spark environment")
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pyspark.sql import SparkSession
 
 from src.spark.inputs import select_inputs
-from src.spark.run import publish
+from src.spark.run import create_session, publish
 from src.utils.paths import build_audit_path, build_lake_path, build_streaming_audit_path
 
 
@@ -29,8 +28,7 @@ def write(path, rows):
 
 @pytest.fixture(scope="module")
 def spark():
-    session = (SparkSession.builder.master("local[2]").appName("RetailPulse test")
-               .config("spark.sql.shuffle.partitions", "2").getOrCreate())
+    session = create_session()
     yield session
     session.stop()
 

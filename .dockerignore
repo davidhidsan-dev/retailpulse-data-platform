@@ -8,6 +8,7 @@ venv
 .env
 .env.*
 data
+experiments
 dbt/profiles.yml
 dbt/.user.yml
 dbt/logs

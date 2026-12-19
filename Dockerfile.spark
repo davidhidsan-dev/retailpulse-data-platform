@@ -1,0 +1,18 @@
+FROM python:3.11-slim-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless procps \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV SPARK_HOME=/usr/local/lib/python3.11/site-packages/pyspark \
+    SPARK_WORKER_DIR=/tmp/spark-work \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+ENV PATH="${SPARK_HOME}/bin:${PATH}"
+
+WORKDIR /app
+COPY requirements-spark.txt .
+RUN python -m pip install --no-cache-dir -r requirements-spark.txt \
+    && python -m pip check
+
+RUN useradd --create-home spark && mkdir /experiments && chown spark /experiments /app
+USER spark

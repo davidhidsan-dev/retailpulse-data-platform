@@ -13,8 +13,23 @@ SOURCE_EVENT_RUN_ID_ARG = $(if $(EVENT_RUN_ID),--source-run-id $(EVENT_RUN_ID),)
 
 .PHONY: up down logs ps test clean reset-demo init-db seed-db ingest-lake quality quality-demo load-warehouse load-events-warehouse dbt-run dbt-test dbt-docs-generate airflow-up airflow-down airflow-logs airflow-ps kafka-up kafka-down kafka-reset kafka-logs kafka-ps kafka-stop-broker-1 kafka-start-broker-1 produce-events consume-events consume-events-partial bronze-events quality-events quality-events-demo
 
+.PHONY: spark-up spark-down spark-ps spark-test
+
 up:
 	docker compose up -d postgres
+
+spark-up:
+	docker compose -f docker-compose.spark.yml up -d --build --wait --wait-timeout 120
+
+spark-down:
+	docker compose -f docker-compose.spark.yml down
+
+spark-ps:
+	docker compose -f docker-compose.spark.yml ps
+
+spark-test:
+	docker compose -f docker-compose.spark.yml exec -T spark-driver python -m pip install --user pytest==9.1.1
+	docker compose -f docker-compose.spark.yml exec -T -e TMPDIR=/experiments spark-driver python -m pytest -q tests/test_spark_purchase_activity.py tests/test_spark_experiments.py
 
 down:
 	docker compose down

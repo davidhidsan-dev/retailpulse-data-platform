@@ -23,7 +23,17 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: python -m pip install -r requirements-spark.txt pytest==9.1.1
-      - run: python -m pytest -q tests/test_spark_purchase_activity.py
+      - run: python -m pytest -q tests/test_spark_purchase_activity.py tests/test_spark_experiments.py
+
+  spark-standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make spark-up
+      - run: make spark-test
+      - if: always()
+        run: make spark-down
 
   dependency-audit:
     runs-on: ubuntu-latest
@@ -43,6 +53,8 @@ jobs:
 
       - name: Audit locked Python dependencies
         run: python -m pip_audit -r requirements.txt
+      - name: Audit independent Spark dependencies
+        run: python -m pip_audit -r requirements-spark.txt
 
   airflow-image-audit:
     runs-on: ubuntu-latest

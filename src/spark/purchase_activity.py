@@ -1,9 +1,11 @@
+from collections.abc import Sequence
+
 from pyspark.sql import DataFrame, SparkSession, functions as F
 
-from src.spark.inputs import BATCH_COLUMNS, EVENT_COLUMNS, SilverFile
+from src.spark.inputs import BATCH_COLUMNS, EVENT_COLUMNS, ParquetInput
 
 
-def read_frames(spark: SparkSession, files: list[SilverFile]) -> dict[str, DataFrame]:
+def read_frames(spark: SparkSession, files: Sequence[ParquetInput]) -> dict[str, DataFrame]:
     frames = {}
     for file in files:
         columns = EVENT_COLUMNS if file.table == "web_events" else BATCH_COLUMNS[file.table]

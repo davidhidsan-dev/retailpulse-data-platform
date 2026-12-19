@@ -29,6 +29,7 @@ data/rejected/*
 data/audit/*
 data/demo/
 data/analytics/
+/experiments/
 !data/raw/.gitkeep
 !data/bronze/.gitkeep
 !data/silver/.gitkeep

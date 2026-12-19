@@ -110,6 +110,8 @@ La carga exige audit aprobado y silver coherente con bronze. Repetir `load-event
 
 ## ES — Análisis con PySpark local (opcional)
 
+Para usar Docker sin instalar Java en el equipo, levanta el clúster con `make spark-up`. Usa `make spark-test` para ejecutar las pruebas con datos temporales o sigue la ruta A de [Spark Standalone](spark_standalone.md) para analizar tus datos de silver. Es un proyecto Compose independiente: `make down` y `make reset-demo` no lo detienen. Termina las consultas antes de reiniciar la tienda y usa `make spark-down` para parar el clúster.
+
 Conserva las particiones bronze y silver y sus auditorías después de `quality` y `quality-events`. El análisis lee archivos locales; no necesita que Docker siga activo ni que se haya ejecutado dbt.
 
 Instala Java 17 y prepara el [entorno independiente de PySpark](spark_local.md). En este ejemplo de PowerShell, sustituye `2026-12-09` por la fecha batch y `2026-01-01:demo` por la fecha y el identificador de tu lote de eventos:
@@ -462,6 +464,8 @@ make dbt-test
 Loading requires approved audit and silver consistent with bronze. Repeating `load-events-warehouse` does not duplicate `event_id`; it reports existing rows as skipped duplicates. Do not load `run_id=quality-demo` as a normal dataset.
 
 ## EN — Local PySpark analysis (optional)
+
+To use Docker without installing Java on the host, start the cluster with `make spark-up`. Use `make spark-test` to run tests on temporary data or follow path A in [Spark Standalone](spark_standalone.md) to analyze your silver data. This is a separate Compose project: `make down` and `make reset-demo` do not stop it. Finish queries before resetting the store and use `make spark-down` to stop the cluster.
 
 Keep the bronze and silver partitions and their audits after `quality` and `quality-events`. The analysis reads local files. Docker need not be running and dbt is not a prerequisite.
 

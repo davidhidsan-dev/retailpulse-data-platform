@@ -60,18 +60,25 @@ def publish(spark, root: Path, load_date: date, event_runs: list[str], *, compar
     return target
 
 
+def create_session(master: str | None = None) -> SparkSession:
+    target = master or os.getenv("SPARK_MASTER_URL", "local[2]")
+    return (SparkSession.builder.master(target).appName("RetailPulse purchase activity")
+            .config("spark.sql.shuffle.partitions", "4").getOrCreate())
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Publish a local purchase-activity summary with its exact input manifest."
+        description="Publish a purchase-activity summary with its exact input manifest."
     )
+    parser.add_argument("--master", help="Override SPARK_MASTER_URL (default: local[2])")
     parser.add_argument("--load-date", type=date.fromisoformat, required=True)
     parser.add_argument("--event-run", metavar="YYYY-MM-DD:RUN_ID", action="append", required=True)
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     parser.add_argument("--compare-pandas", action="store_true", help="Small inputs only")
     args = parser.parse_args()
-    spark = (SparkSession.builder.master("local[2]").appName("RetailPulse purchase activity")
-             .config("spark.sql.shuffle.partitions", "4").getOrCreate())
+    spark = create_session(args.master)
     try:
+        print(f"Spark master: {spark.sparkContext.master}; UI: {spark.sparkContext.uiWebUrl}")
         print(publish(spark, args.data_root, args.load_date, args.event_run, compare=args.compare_pandas))
     finally:
         spark.stop()

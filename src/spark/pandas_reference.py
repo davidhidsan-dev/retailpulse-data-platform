@@ -1,9 +1,11 @@
+from collections.abc import Sequence
+
 import pandas as pd
 
-from src.spark.inputs import BATCH_COLUMNS, EVENT_COLUMNS, SilverFile
+from src.spark.inputs import BATCH_COLUMNS, EVENT_COLUMNS, ParquetInput
 
 
-def summarize_pandas(files: list[SilverFile]) -> pd.DataFrame:
+def summarize_pandas(files: Sequence[ParquetInput]) -> pd.DataFrame:
     tables = {f.table: pd.read_parquet(f.path, columns=BATCH_COLUMNS[f.table])
               for f in files if f.table in BATCH_COLUMNS}
     events = pd.concat([pd.read_parquet(f.path, columns=EVENT_COLUMNS)

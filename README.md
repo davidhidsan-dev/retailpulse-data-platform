@@ -29,7 +29,7 @@ Por ejemplo, si un cliente compra dos veces el mismo libro y después vuelve a c
 | Python y pandas | Extraen los datos, aplican las reglas de calidad y registran los rechazos y sus motivos. |
 | Parquet y PyArrow | Conservan los tipos en el lake local: `bronze` guarda los datos sin validar y `silver` los aprobados. |
 | SQL y dbt | Construyen y prueban las dimensiones y tablas de hechos del warehouse. |
-| Apache Spark (PySpark) | Cruza visitas y pagos en local leyendo `silver` directamente, sin cargar el warehouse. |
+| Apache Spark (PySpark) | Cruza visitas y pagos desde `silver`, en local o en un [clúster Standalone con Docker](docs/spark_standalone.md), sin cargar el warehouse. |
 | Apache Airflow | Orquesta el batch y permite revisar los logs y reintentos de cada tarea. |
 | Docker Compose | Levanta PostgreSQL, Airflow y el clúster local de tres brokers Kafka. |
 | pytest y GitHub Actions | pytest comprueba el comportamiento del pipeline. GitHub Actions ejecuta las pruebas y audita las dependencias. |

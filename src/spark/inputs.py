@@ -20,9 +20,13 @@ EVENT_COLUMNS = ["event_id", "event_type", "occurred_at", "session_id", "custome
 
 
 @dataclass(frozen=True)
-class SilverFile:
+class ParquetInput:
     table: str
     path: Path
+
+
+@dataclass(frozen=True)
+class SilverFile(ParquetInput):
     quality_run_id: str
     ingestion_id: str
     rows: int

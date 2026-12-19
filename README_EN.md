@@ -29,7 +29,7 @@ For example, if a customer buys the same book twice and then visits its product 
 | Python and pandas | Extract data, apply quality rules and record rejected rows with their reasons. |
 | Parquet and PyArrow | Preserve data types in the local lake: `bronze` holds data before validation and `silver` holds approved records. |
 | SQL and dbt | Build and test warehouse dimensions and fact tables. |
-| Apache Spark (PySpark) | Matches visits to payments locally by reading `silver` directly, without a warehouse load. |
+| Apache Spark (PySpark) | Matches visits to payments directly from `silver`, locally or on a [Standalone cluster in Docker](docs/spark_standalone.md), without a warehouse load. |
 | Apache Airflow | Orchestrates the batch pipeline and tracks logs and retries for each task. |
 | Docker Compose | Starts PostgreSQL, Airflow and the local three-broker Kafka cluster. |
 | pytest and GitHub Actions | pytest checks pipeline behavior. GitHub Actions runs the tests and audits dependencies. |
