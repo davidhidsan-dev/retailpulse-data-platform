@@ -51,15 +51,22 @@ data/rejected/kafka/web_events/event_date=<date>/web_events_<run_id>_rejected.pa
 | Warehouse | Solo carga silver aprobado y vigente. `ON CONFLICT DO NOTHING` conserva el primer evento insertado, incluso si el contenido nuevo es diferente. |
 | Spark | Al combinar lotes aprobados, cuenta una sola vez las copias idénticas. Si cambia el contenido de negocio del mismo ID, no publica el resumen. |
 
-## ES — Análisis local con PySpark
+## ES — Repetir el informe de Spark
 
-La ruta del resumen depende de la fecha batch y del conjunto de lotes de eventos, sin importar su orden. Repetir la misma selección reemplaza el Parquet solo si la ejecución termina correctamente. Los metadatos `retailpulse.inputs` permiten comprobar qué archivos se utilizaron.
+Para una misma `load_date`, ¿qué pasa si publicas primero el lote A y luego A+B?
 
-Por ejemplo, analizar el lote A y después A+B genera **dos resúmenes**. No deben sumarse: ambos incluyen A. Para obtener el total de los dos lotes, se utiliza el resultado de A+B.
+| Salida | Resultado |
+|---|---|
+| Parquet | Quedan **dos informes**. Usa el de A+B, sin sumarle el de A. Repetir B+A reemplaza el archivo de A+B solo si la ejecución termina bien. |
+| [Gold en Delta Lake](delta_lake.md) | El informe vigente pasa de A a A+B. `MERGE` sustituye los recuentos en lugar de sumarlos. Repetir B+A con las mismas entradas conserva las cifras, aunque pueda crear otra versión. |
+
+En Gold indica **todos los lotes que quieres incluir**. Si después publicas solo B, se recalculan los grupos compartidos y desaparecen del informe actual los exclusivos de A. Una selección sin eventos válidos no puede vaciar la tabla.
+
+Para comprobar qué entradas se usaron, consulta `retailpulse.inputs` en los metadatos del Parquet o `userMetadata` en el historial de Delta.
 
 ## ES — Ejecuciones simultáneas
 
-El [DAG](orchestration.md) comparte la fecha entre las tareas y admite una ejecución activa. Esto no bloquea los comandos manuales. Evita escribir a la vez en la misma partición o en la auditoría local: no hay bloqueo entre procesos ni versiones por intento.
+El [DAG](orchestration.md) comparte la fecha entre las tareas y admite una ejecución activa. Esto no bloquea los comandos manuales. Evita escribir a la vez en la misma partición Parquet o en la auditoría local. Para Gold, usa un solo escritor por tabla y no regeneres silver durante el cálculo.
 
 ---
 
@@ -114,12 +121,19 @@ data/rejected/kafka/web_events/event_date=<date>/web_events_<run_id>_rejected.pa
 | Warehouse | Only current, approved silver is loaded. `ON CONFLICT DO NOTHING` keeps the first event inserted, even if the new payload differs. |
 | Spark | When combining approved runs, identical copies count once. Conflicting business data for an ID stops publication. |
 
-## EN — Local PySpark analysis
+## EN — Rerunning the Spark report
 
-The summary path depends on the batch date and the selected event runs, regardless of their order. Repeating the selection replaces the Parquet file only on success. Its `retailpulse.inputs` metadata identifies the files used.
+For the same `load_date`, what happens if you publish run A first, then A+B?
 
-For example, analyzing A and then A+B produces **two summaries**. Do not add them together: both include A. Use the A+B result for the combined count.
+| Output | Result |
+|---|---|
+| Parquet | You have **two reports**. Use A+B without adding A again. Rerunning B+A replaces the A+B file only on success. |
+| [Delta Lake Gold](delta_lake.md) | The current report changes from A to A+B. `MERGE` replaces counts rather than adding them. Rerunning B+A with the same inputs preserves the counts, even if it creates another version. |
+
+For Gold, specify **every run you want to include**. Publishing only B later recalculates shared groups and removes groups unique to A from the current report. A selection with no valid events cannot clear the table.
+
+To check which inputs were used, inspect `retailpulse.inputs` in the Parquet metadata or `userMetadata` in Delta history.
 
 ## EN — Concurrent runs
 
-The [DAG](orchestration.md) shares the date across tasks and allows one active run. This does not block manual commands. Avoid concurrent writes to the same partition or local audit file: there is no cross-process locking or per-attempt versioning.
+The [DAG](orchestration.md) shares the date across tasks and allows one active run. This does not block manual commands. Avoid concurrent writes to the same Parquet partition or local audit file. For Gold, use one writer per table and do not regenerate silver during computation.

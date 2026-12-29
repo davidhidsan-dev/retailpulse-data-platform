@@ -129,8 +129,8 @@ services:
       context: .
       dockerfile: Dockerfile.airflow
       args:
-        AIRFLOW_VERSION: "3.3.2"
-    image: retailpulse-airflow:3.3.2
+        AIRFLOW_VERSION: "3.4.1"
+    image: retailpulse-airflow:3.4.1
     container_name: retailpulse-airflow
     restart: unless-stopped
     depends_on:

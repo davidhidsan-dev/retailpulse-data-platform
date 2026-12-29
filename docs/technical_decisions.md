@@ -56,6 +56,12 @@ Reemplazar `web_events` en cada carga borraría visitas anteriores. `event_id` e
 
 Para relacionar visitas y pagos anteriores queremos elegir una carga y unos lotes concretos sin sustituir el contenido del warehouse. [PySpark](spark_local.md) lee esos Parquet en `local[2]`. `--compare-pandas` repite el cálculo con pandas y verifica los recuentos. Ambos se ejecutan en un solo equipo y, para comparar, todas las entradas deben caber en memoria.
 
+## ES — TD-014 Delta Lake solo en Gold
+
+Queremos comparar cómo cambia el informe al incorporar nuevas visitas. [Delta Lake](delta_lake.md) publica el mismo cálculo de Spark en una tabla por fecha batch. Elegimos `MERGE` porque el cálculo ya incluye todos los lotes seleccionados: añadir sus filas duplicaría grupos. Cada publicación guarda en el historial qué archivos y validaciones se usaron.
+
+Bronze y silver siguen en Parquet. Así reutilizamos sus controles de calidad y mantenemos la [salida Parquet por selección](idempotency.md) para comparar lotes sin cambiar Gold.
+
 ---
 
 ## EN — Why these choices?
@@ -113,3 +119,9 @@ Replacing `web_events` on every load would erase earlier visits. The `event_id` 
 ## EN — TD-013 Local PySpark over silver
 
 Linking visits to earlier payments requires selecting a snapshot and specific event runs without replacing warehouse data. [PySpark](spark_local.md) reads those Parquet files in `local[2]`. `--compare-pandas` repeats the calculation in pandas and checks counts. Both run on one machine, and comparison requires all inputs to fit in memory.
+
+## EN — TD-014 Delta Lake only in Gold
+
+We want to compare how the report changes as new visits arrive. [Delta Lake](delta_lake.md) publishes the same Spark calculation to one table per batch date. We chose `MERGE` because the calculation already includes every selected run: appending the rows would duplicate groups. The history records which files and quality checks each publication used.
+
+Bronze and silver stay in Parquet. This lets us reuse the existing quality checks and keep the [per-selection Parquet output](idempotency.md) for comparing runs without changing Gold.

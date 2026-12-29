@@ -60,7 +60,7 @@ make airflow-down
 
 `make up` inicia solo PostgreSQL. `make airflow-up` también construye e inicia Airflow. Los dos comandos usan el mismo [Compose](../docker-compose.yml). El contenedor ve el repositorio montado en `/opt/airflow/retailpulse`: los archivos que genera aparecen también en tu equipo.
 
-La [imagen](../Dockerfile.airflow) separa las dependencias de Airflow de las del pipeline. El entorno base aplica las versiones de `requirements-airflow-base.txt` y prescinde de los proveedores de Google y Snowflake, que el DAG no usa. Las tareas usan el entorno de `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audita los paquetes instalados de Airflow y, por separado, las dependencias declaradas en `requirements.txt`.
+La [imagen](../Dockerfile.airflow) separa las dependencias de Airflow de las del pipeline. Prescinde de los proveedores de Google y Snowflake, que el DAG no usa. Solo fijamos versiones en `requirements-airflow-base.txt` cuando la imagen oficial aún no incluye una corrección de seguridad. Las tareas usan el entorno de `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audita los paquetes instalados de Airflow y, por separado, las dependencias declaradas en `requirements.txt`.
 
 ## ES — Ejecución sin Airflow
 
@@ -141,7 +141,7 @@ make airflow-down
 
 `make up` starts PostgreSQL alone. `make airflow-up` also builds and starts Airflow. Both use the same [Compose file](../docker-compose.yml). The container mounts the repository at `/opt/airflow/retailpulse`, so generated files also appear on your machine.
 
-The [image](../Dockerfile.airflow) separates Airflow dependencies from pipeline dependencies. The base environment applies the versions in `requirements-airflow-base.txt` and removes the unused Google and Snowflake providers. Tasks use the environment installed from `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audits installed Airflow packages and, separately, dependencies declared in `requirements.txt`.
+The [image](../Dockerfile.airflow) separates Airflow dependencies from pipeline dependencies. It removes the unused Google and Snowflake providers. We only pin versions in `requirements-airflow-base.txt` when the official image does not yet include a security fix. Tasks use the environment installed from `requirements-airflow.txt`. [CI](../.github/workflows/ci.yml) audits installed Airflow packages and, separately, dependencies declared in `requirements.txt`.
 
 ## EN — Execution without Airflow
 

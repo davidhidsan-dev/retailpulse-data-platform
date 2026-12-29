@@ -17,6 +17,12 @@ Los [datos sintéticos](source_model.md) permiten comprobar que el pipeline cons
 
 El [modelo dbt](warehouse_model.md) no conserva versiones históricas de las dimensiones. Si un producto cambia de categoría, no se puede reconstruir la anterior a partir de `dim_product`. No hay snapshots de dbt, modelos incrementales, particionado físico del warehouse ni una capa común que defina métricas de negocio para todos los consumidores.
 
+### Hasta dónde llega el historial de Gold
+
+[Delta Lake](delta_lake.md) conserva versiones del **informe**, no de la tienda. La transacción protege una tabla Gold, no los Parquet de entrada ni PostgreSQL. `make reset-demo` conserva Gold: si cambias de simulación, usa otra fecha batch o una raíz de datos distinta.
+
+Para leer una versión anterior hacen falta sus archivos. `maintain` compacta los archivos con `OPTIMIZE` y simula `VACUUM` sin borrar nada. Un borrado real impediría leer las versiones que dependan de los archivos eliminados.
+
 ### Qué implica ejecutar en local
 
 - **Almacenamiento.** Los archivos del lake y la auditoría comparten el sistema de archivos local. No hay catálogo, permisos gestionados por capa, versionado de objetos ni bloqueo entre procesos. Consulta [qué se reemplaza en cada paso](idempotency.md) antes de repetir una ejecución.
@@ -43,6 +49,12 @@ If Spark labels a visit `no_prior_purchase`, it means **no earlier payment was f
 | Passing quality checks | The data meets the [defined rules](data_quality.md). Checks do not detect statistically unusual volumes or measure whether data arrived on time. Rejected rows require manual review. |
 
 The [dbt model](warehouse_model.md) does not keep historical versions of dimensions. If a product changes category, `dim_product` cannot tell us the old one. There are no dbt snapshots, incremental models, physical warehouse partitions or shared semantic layer defining business metrics for all consumers.
+
+### What Gold history covers
+
+[Delta Lake](delta_lake.md) versions the **report**, not the store. A transaction protects one Gold table, not the input Parquet files or PostgreSQL. `make reset-demo` keeps Gold: use a different batch date or data root when switching simulations.
+
+Reading a past version requires its files. `maintain` compacts files with `OPTIMIZE` and runs `VACUUM` in dry-run mode without deleting anything. Deleting those files would make versions that depend on them unreadable.
 
 ### What running locally means
 
