@@ -4,7 +4,7 @@
 
 [English version](README_EN.md)
 
-**[Última versión publicada: v2.2](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.2)** · [v2.3 en revisión: Delta Lake](docs/delta_lake.md) · [Arquitectura](docs/architecture.md) · [Guía de ejecución](docs/runbook.md)
+**[RetailPulse v2.3](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.3)** · [Delta Lake](docs/delta_lake.md) · [Arquitectura](docs/architecture.md) · [Guía de ejecución](docs/runbook.md)
 
 RetailPulse es una **plataforma de Data Engineering de extremo a extremo** para comercio electrónico. Combina la ingesta por lotes (*batch*) de datos transaccionales con la captura de eventos web en *streaming*. Valida ambos flujos y los transforma en modelos analíticos para estudiar las ventas y la navegación.
 
