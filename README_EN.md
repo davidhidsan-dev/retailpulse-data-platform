@@ -4,7 +4,7 @@
 
 [Versión en español](README.md)
 
-**[RetailPulse v2.2](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.2)** · [Architecture](docs/architecture.md) · [Runbook](docs/runbook.md)
+**[Latest release: v2.2](https://github.com/davidhidsan-dev/retailpulse-data-platform/releases/tag/v2.2)** · [v2.3 in review: Delta Lake](docs/delta_lake.md) · [Architecture](docs/architecture.md) · [Runbook](docs/runbook.md)
 
 RetailPulse is an **end-to-end data engineering platform** for e-commerce. It combines batch ingestion of transactional data with streaming web events. It validates both sources and turns them into analytical models for studying sales and browsing behavior.
 
@@ -17,6 +17,7 @@ The project runs locally on synthetic data. By default, Python generates a store
 | Which products are in an order and how much is each line worth? | `fact_sales` in the [PostgreSQL and dbt warehouse](docs/warehouse_model.md). |
 | How many sessions include at least one add-to-cart action? | `fact_web_sessions`, built from [Kafka events](docs/streaming.md). |
 | When someone views a product, have they bought it before? | [PySpark](docs/spark_local.md) matches events to earlier payments for the same customer and product. |
+| How did a new batch of visits change the report? | [Delta Lake](docs/delta_lake.md) lets you compare two versions of the Gold table. |
 
 For example, if a customer buys the same book twice and then visits its product page, the result is **one view after a purchase**. The analysis counts events, not combinations of views and orders.
 
@@ -32,6 +33,7 @@ With **100 million synthetic events**, local Spark and [Spark Standalone](docs/s
 | Parquet and PyArrow | Preserve data types in the local lake: `bronze` holds data before validation and `silver` holds approved records. |
 | SQL and dbt | Build and test warehouse dimensions and fact tables. |
 | Apache Spark (PySpark) | Matches visits to payments directly from `silver`, bypassing the warehouse. |
+| Delta Lake | Publishes the Gold summary in one transaction and keeps a history of changes. |
 | Apache Airflow | Orchestrates the batch pipeline and tracks logs and retries for each task. |
 | Docker Compose | Starts PostgreSQL, Airflow and the local Kafka and Spark clusters. |
 | pytest and GitHub Actions | pytest checks pipeline behavior. GitHub Actions runs the tests and audits dependencies. |

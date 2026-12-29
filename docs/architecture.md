@@ -31,6 +31,7 @@ flowchart TD
     silver --> spark["Local PySpark or Spark Standalone"]
     es --> spark
     spark --> summary[Purchase activity Parquet]
+    spark -->|Optional MERGE| gold[(Gold: Delta Lake)]
 
     dag[Airflow: batch DAG] -.-> source
     dag -.-> ingest
@@ -73,6 +74,10 @@ Las [validaciones](data_quality.md) guardan los motivos en `rejection_reason` y 
 
 La misma consulta se puede ejecutar de dos formas. En [modo local](spark_local.md), Spark usa dos hilos de un mismo proceso. Con [Spark Standalone](spark_standalone.md), reparte las tareas entre varios workers en Docker. Ambos modos leen los mismos archivos y generan el mismo resumen.
 
+### Gold: un informe con historial
+
+El comando original genera un Parquet por selección. La [salida opcional en Delta Lake](delta_lake.md) publica el mismo cálculo como una tabla Gold por fecha batch. Si llega otro lote, se recalcula el informe completo y se actualizan los grupos en una sola transacción. Bronze y Silver siguen en Parquet: los controles de calidad y los lectores actuales no cambian.
+
 ---
 
 ## EN — Two paths to silver
@@ -107,3 +112,7 @@ In the [Kafka cluster](streaming.md), consumers in a group share the three parti
 - **PySpark.** It reads one batch snapshot and the selected event runs directly from silver. If customer 7 paid for book 42 before viewing it again, that visit counts once as activity after purchase. The summary by UTC day, category, action and purchase history goes to `data/analytics/purchase_activity/`.
 
 The same query can run in two ways. In [local mode](spark_local.md), Spark uses two threads in one process. With [Spark Standalone](spark_standalone.md), it splits the work across multiple workers in Docker. Both modes read the same files and produce the same summary.
+
+### Gold: a report with history
+
+The original command writes one Parquet file per selection. The [optional Delta Lake output](delta_lake.md) publishes the same calculation as one Gold table per batch date. When another run arrives, Spark recomputes the full report and updates the groups in one transaction. Bronze and Silver stay in Parquet, so existing quality checks and readers keep working.

@@ -34,6 +34,7 @@ services:
       spark://spark-master:7077
     volumes:
       - ./data:/app/data:ro
+      - ./data/gold:/app/data/gold
       - experiments:/experiments:ro
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8081/json/', timeout=3)"]
@@ -62,6 +63,7 @@ services:
       - ./tests:/app/tests:ro
       - ./data:/app/data:ro
       - ./data/analytics:/app/data/analytics
+      - ./data/gold:/app/data/gold
       - experiments:/experiments
 
 volumes:

@@ -174,7 +174,7 @@ En `data/analytics/purchase_activity/` cada fila representa una combinación obs
 | `purchase_history` | string | Compra anterior observada (`prior_purchase`), sin compra anterior observada (`no_prior_purchase`) o cliente sin identificar (`anonymous`). |
 | `event_count` | int64 | Número de eventos distintos del grupo. No es un recuento de clientes ni de ventas. |
 
-El metadato Parquet `retailpulse.inputs` contiene la ruta, `quality_run_id`, `ingestion_id` y `valid_rows` de cada entrada. No es una columna del resumen. [Ejemplo de cálculo](spark_local.md).
+La [tabla Gold](delta_lake.md) tiene las mismas cinco columnas. La ruta, `quality_run_id`, `ingestion_id` y `valid_rows` de cada entrada se guardan en `retailpulse.inputs` en Parquet y en `userMetadata` de la publicación en Delta. [Ejemplo de cálculo](spark_local.md).
 
 ## ES — Nota sobre tipos
 
@@ -356,7 +356,7 @@ Each row in `data/analytics/purchase_activity/` represents an observed combinati
 | `purchase_history` | string | Earlier purchase observed (`prior_purchase`), none observed (`no_prior_purchase`) or unidentified customer (`anonymous`). |
 | `event_count` | int64 | Distinct events in this group, not customers or sales. |
 
-The Parquet metadata key `retailpulse.inputs` lists each input path, `quality_run_id`, `ingestion_id` and `valid_rows`. It is not a summary column. [Worked example](spark_local.md).
+The [Gold table](delta_lake.md) has the same five columns. Each input path, `quality_run_id`, `ingestion_id` and `valid_rows` is recorded in Parquet's `retailpulse.inputs` or the Delta write's `userMetadata`. [Worked example](spark_local.md).
 
 ## EN — Type note
 

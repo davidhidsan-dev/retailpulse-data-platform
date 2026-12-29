@@ -14,6 +14,7 @@ SOURCE_EVENT_RUN_ID_ARG = $(if $(EVENT_RUN_ID),--source-run-id $(EVENT_RUN_ID),)
 .PHONY: up down logs ps test clean reset-demo init-db seed-db ingest-lake quality quality-demo load-warehouse load-events-warehouse dbt-run dbt-test dbt-docs-generate airflow-up airflow-down airflow-logs airflow-ps kafka-up kafka-down kafka-reset kafka-logs kafka-ps kafka-stop-broker-1 kafka-start-broker-1 produce-events consume-events consume-events-partial bronze-events quality-events quality-events-demo
 
 .PHONY: spark-up spark-down spark-ps spark-test
+.PHONY: delta-local delta-cluster delta-test delta-test-cluster
 
 up:
 	docker compose up -d postgres
@@ -30,6 +31,19 @@ spark-ps:
 spark-test:
 	docker compose -f docker-compose.spark.yml exec -T spark-driver python -m pip install --user pytest==9.1.1
 	docker compose -f docker-compose.spark.yml exec -T -e TMPDIR=/experiments spark-driver python -m pytest -q tests/test_spark_purchase_activity.py tests/test_spark_experiments.py
+
+delta-local:
+	python -m src.spark.delta_gold --master local[2] $(ARGS)
+
+delta-cluster:
+	docker compose -f docker-compose.spark.yml exec -T spark-driver python -m src.spark.delta_gold $(ARGS)
+
+delta-test:
+	python -m pytest -q tests/test_delta_gold.py
+
+delta-test-cluster:
+	docker compose -f docker-compose.spark.yml exec -T spark-driver python -m pip install --user pytest==9.1.1
+	docker compose -f docker-compose.spark.yml exec -T -e PYTEST_DEBUG_TEMPROOT=/app/data/gold spark-driver python -m pytest -q tests/test_delta_gold.py
 
 down:
 	docker compose down

@@ -24,14 +24,18 @@ jobs:
           java-version: "17"
       - run: python -m pip install -r requirements-spark.txt pytest==9.1.1
       - run: python -m pytest -q tests/test_spark_purchase_activity.py tests/test_spark_experiments.py
+      - run: make delta-test
 
   spark-standalone:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare shared Gold directory for the container user
+        run: sudo install -d -o 1000 -m 755 data/gold
       - run: make spark-up
       - run: make spark-test
+      - run: make delta-test-cluster
       - if: always()
         run: make spark-down
 

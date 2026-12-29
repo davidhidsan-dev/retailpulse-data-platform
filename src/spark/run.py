@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from pyspark.sql import SparkSession
 
-from src.spark.inputs import select_inputs
+from src.spark.inputs import input_manifest, select_inputs
 from src.spark.purchase_activity import read_frames, summarize
 from src.utils.paths import DEFAULT_DATA_ROOT
 
@@ -39,13 +39,11 @@ def publish(spark, root: Path, load_date: date, event_runs: list[str], *, compar
         if sorted(tuple(r[c] for c in OUTPUT_SCHEMA.names) for r in rows) != sorted(expected):
             raise ValueError("Spark and pandas results differ; not publishing")
 
-    manifest = [{"path": f.path.relative_to(root).as_posix(), "quality_run_id": f.quality_run_id,
-                 "ingestion_id": f.ingestion_id, "valid_rows": f.rows} for f in files]
     selection = json.dumps([load_date.isoformat(), sorted(event_runs)])
     key = hashlib.sha256(selection.encode()).hexdigest()[:20]
     target = root / "analytics" / "purchase_activity" / f"load_date={load_date}" / f"{key}.parquet"
     result = pa.Table.from_pylist(rows, schema=OUTPUT_SCHEMA).replace_schema_metadata(
-        {"retailpulse.inputs": json.dumps(manifest)}
+        {"retailpulse.inputs": input_manifest(root, files)}
     )
     if select_inputs(root, load_date, event_runs) != files:
         raise ValueError("Approved inputs changed during processing; not publishing")

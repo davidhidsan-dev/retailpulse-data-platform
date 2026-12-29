@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -30,6 +31,15 @@ class SilverFile(ParquetInput):
     quality_run_id: str
     ingestion_id: str
     rows: int
+
+
+def input_manifest(root: Path, files: list[SilverFile]) -> str:
+    """Keep the same provenance in Parquet metadata and Delta commits."""
+    return json.dumps([
+        {"path": f.path.relative_to(root).as_posix(), "quality_run_id": f.quality_run_id,
+         "ingestion_id": f.ingestion_id, "valid_rows": f.rows}
+        for f in files
+    ])
 
 
 def _checked_file(
